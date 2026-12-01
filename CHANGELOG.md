@@ -2,7 +2,7 @@
 
 The protocol stays at 0.99 in every release below.
 
-## Unreleased
+## 0.28.0 (2026-12-01)
 
 ### Added
 
