@@ -6,6 +6,9 @@ The protocol stays at 0.99 in every release below.
 
 ### Added
 
+- The release ships macOS arm64 binaries as
+  `mentat_<version>_darwin_arm64.tar.gz`.
+
 - A claim set takes `nodes`, the only nodes it may use, and
   `exclude_nodes`, nodes it never uses. A node answers to its node id, to
   the MAC of any of its physical NICs, and to the node id built from that

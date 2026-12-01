@@ -3,7 +3,7 @@ name: image
 # Every push and pull request builds the images on x86_64 and arm64.
 # release.yml calls this with publish set. Each architecture then pushes its
 # images to ghcr and hands on their digests, a tarball of the binaries and,
-# from amd64, the shim wheel.
+# from amd64, the shim wheel. The mac job builds the macOS binaries.
 on:
   push:
     branches: [main]
@@ -107,3 +107,62 @@ jobs:
           path: |
             dist/
             digests/
+
+  # The release also ships macOS arm64 binaries. They have no image, so this
+  # builds them with cargo on a Mac runner and checks they link only to
+  # system libraries, which every Mac has.
+  mac:
+    name: darwin-arm64
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable
+        with:
+          toolchain: stable
+      - name: Build the binaries
+        working-directory: rust
+        run: cargo build --release --workspace
+      - name: Check the binaries run and link only to system libraries
+        working-directory: rust
+        env:
+          REF: ${{ inputs.ref }}
+        run: |
+          [ "$(uname -m)" = arm64 ]
+          for b in mentatd mentatd-serve mentat-claim; do
+            ./target/release/$b --version
+            if otool -L "target/release/$b" | tail -n +2 | grep -v -e '^\s*/usr/lib/' -e '^\s*/System/'; then
+              echo "$b links to a library outside the system" >&2
+              exit 1
+            fi
+          done
+          MENTAT_GPUS=1 ../scripts/mentatd-probe-machine
+          case "$REF" in
+            v*)
+              got=$(./target/release/mentatd --version)
+              echo "tag ${REF#v}, binary $got"
+              [ "$got" = "mentatd ${REF#v}" ]
+              ;;
+          esac
+      - name: Pack the binaries
+        if: inputs.publish
+        run: |
+          name=mentat_${REF#v}_darwin_arm64
+          mkdir -p "build/$name" out/dist
+          cp rust/target/release/mentatd rust/target/release/mentatd-serve \
+            rust/target/release/mentat-claim scripts/mentatd-probe-machine \
+            README.md "build/$name/"
+          tar -C build -czf "out/dist/$name.tar.gz" "$name"
+          ls -l out/dist
+        env:
+          REF: ${{ inputs.ref }}
+      # release.yml copies build-*/dist/*, so the artifact keeps a dist/
+      # folder like the Linux ones.
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: inputs.publish
+        with:
+          name: build-darwin-arm64
+          if-no-files-found: error
+          path: out/

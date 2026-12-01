@@ -4,8 +4,9 @@ name: release
 #   - ghcr.io/kindlingai/{mentat-artifacts,mentatd,mentatd-serve,mentat}:<version>
 #     for linux/amd64 and linux/arm64, and the same images on Docker Hub
 #     under mmastrac/
-#   - a GitHub release with static linux amd64/arm64 binaries, the shim wheel
-#     and SHA256SUMS, pre-release if the version has a suffix (v0.20.0-rc.1)
+#   - a GitHub release with static linux amd64/arm64 binaries, macOS arm64
+#     binaries, the shim wheel and SHA256SUMS, pre-release if the version
+#     has a suffix (v0.20.0-rc.1)
 #   - the mentat-claim crate on crates.io, when the CARGO_REGISTRY_TOKEN
 #     secret is set
 # latest does not move here. Run latest.yml with the version to promote.
