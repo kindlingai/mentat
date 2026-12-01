@@ -550,6 +550,62 @@ pub fn local_addr_macs() -> BTreeMap<String, String> {
         .collect()
 }
 
+/// The MAC of the up physical interface holding `ip`, whatever the
+/// announce settings select. None for an address on no local interface, on
+/// a virtual one such as a bridge, or off Linux (see `iface_mac`).
+pub fn mac_of(ip: &str) -> Option<String> {
+    let ifaces = getifaddrs::InterfaceFilter::new().v4().get().ok()?;
+    let name = ifaces
+        .filter(|i| i.flags.contains(InterfaceFlags::UP))
+        .find(|i| i.address.ip_addr().is_some_and(|a| a.to_string() == ip))?
+        .name;
+    iface_mac(&name)
+}
+
+/// The MAC of every up physical interface with an IPv4 address, sorted,
+/// whatever the announce settings select. A claim may name the node by any
+/// of them.
+pub fn local_macs() -> Vec<String> {
+    let Ok(ifaces) = getifaddrs::InterfaceFilter::new().v4().get() else {
+        return Vec::new();
+    };
+    let macs: std::collections::BTreeSet<String> = ifaces
+        .filter(|i| i.flags.contains(InterfaceFlags::UP))
+        .filter_map(|i| iface_mac(&i.name))
+        .collect();
+    macs.into_iter().collect()
+}
+
+/// A physical NIC's MAC. Virtual interfaces (Docker bridges, veths, a
+/// container's own `eth0`) have random MACs that change when they are
+/// rebuilt, and older Docker gives every container on a default bridge the
+/// same one, so they make poor node names. Linux marks a physical NIC with
+/// a `device` link in sysfs. Other systems give no MAC, and the node keeps
+/// its IP-based id.
+#[cfg(target_os = "linux")]
+fn iface_mac(name: &str) -> Option<String> {
+    physical_mac(&std::path::Path::new("/sys/class/net").join(name))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn iface_mac(_name: &str) -> Option<String> {
+    None
+}
+
+/// The MAC in a sysfs interface directory, or None when the interface has
+/// no `device` link or its MAC is all zeros.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn physical_mac(dir: &std::path::Path) -> Option<String> {
+    if !dir.join("device").exists() {
+        return None;
+    }
+    let mac = std::fs::read_to_string(dir.join("address")).ok()?;
+    let mac = mac.trim().to_ascii_lowercase();
+    mac.chars()
+        .any(|c| c.is_ascii_hexdigit() && c != '0')
+        .then_some(mac)
+}
+
 /// Tags per address, for the addresses that were given any. Empty unless
 /// MENTAT_ANNOUNCE_IFACES names tags, so every tag a datagram holds is
 /// one an operator set.
@@ -567,6 +623,30 @@ pub fn local_addr_tags() -> BTreeMap<String, Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only an interface with a `device` link, and a MAC that is not all
+    /// zeros, gives a MAC.
+    #[test]
+    fn only_a_physical_nic_gives_a_mac() {
+        let root = std::env::temp_dir().join(format!("mentat-sysfs-{}", std::process::id()));
+        let nic = |name: &str, mac: &str, device: bool| {
+            let d = root.join(name);
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("address"), format!("{mac}\n")).unwrap();
+            if device {
+                std::fs::create_dir_all(d.join("device")).unwrap();
+            }
+            d
+        };
+        let eth = nic("enP7s7", "30:C5:99:3E:D8:00", true);
+        let bridge = nic("docker0", "86:81:3c:53:3c:d4", false);
+        let zero = nic("odd0", "00:00:00:00:00:00", true);
+        assert_eq!(physical_mac(&eth).as_deref(), Some("30:c5:99:3e:d8:00"));
+        assert_eq!(physical_mac(&bridge), None);
+        assert_eq!(physical_mac(&zero), None);
+        assert_eq!(physical_mac(&root.join("missing")), None);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     /// A datagram at the sender's cap must survive the read. The buffer is
     /// one byte longer so a full read means the sender went over, and the

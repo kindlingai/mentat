@@ -80,6 +80,17 @@ pub fn run(opts: DaemonOpts) -> std::io::Result<()> {
         eprintln!("mentatd: {why}");
         std::process::exit(1);
     }
+    // The node id is built from the address's bytes, so a name will not do.
+    if crate::state::node_id_for(&opts.node_ip).is_none() {
+        let why = format!(
+            "node ip {:?} is not an IP address: set MENTAT_NODE_IP or --node-ip to \
+             the address this node is known by",
+            opts.node_ip
+        );
+        log("daemon_no_node_ip", &[("error", why.clone())]);
+        eprintln!("mentatd: {why}");
+        std::process::exit(1);
+    }
     let hostname = hostname();
     let control_addr = format!("{}:{}", opts.node_ip, opts.port);
     crate::testnet::set_node_ip(&opts.node_ip);
@@ -557,17 +568,37 @@ fn conn_entry(shared: SharedRef, stream: TcpStream) {
                 let mut first = first;
                 let mine = crate::announce::all_local_addrs();
                 let local = crate::state::is_loopback(&peer_ip) || mine.contains(&peer_ip);
+                let (my_ip, legacy_head) = {
+                    let st = shared.st.lock().unwrap();
+                    (
+                        st.node_ip.clone(),
+                        crate::state::is_legacy_id(&st.head_node_id),
+                    )
+                };
                 if local {
-                    let my_ip = shared.st.lock().unwrap().node_ip.clone();
                     match &mut first.0.msg {
-                        Msg::Hello { node_ip, .. } if node_ip.is_empty() => *node_ip = my_ip,
+                        Msg::Hello { node_ip, .. } if node_ip.is_empty() => {
+                            *node_ip = my_ip.clone()
+                        }
                         Msg::AgentRegister { node_ip, .. } if node_ip.is_empty() => {
-                            *node_ip = my_ip
+                            *node_ip = my_ip.clone()
                         }
                         _ => {}
                     }
                 }
-                relay(&shared, reader, addr, first)
+                // To be removed when moving to protocol 1
+                // An old head rebuilds a claimed node ip into an old-style id,
+                // which no longer matches this box's id, and refuses the agent
+                // as misfiled. `relay` dials it from this box's node ip and
+                // then leaves the node ip empty, so the old head files the
+                // agent under the peer that owns that address: this box.
+                let bind = match &first.0.msg {
+                    Msg::AgentRegister { node_ip, .. } if legacy_head && *node_ip == my_ip => {
+                        Some(my_ip)
+                    }
+                    _ => None,
+                };
+                relay(&shared, reader, addr, first, bind.as_deref())
             }
             Head::None => {
                 let _ = writer.send(
@@ -660,24 +691,44 @@ fn relay(
     shared: &SharedRef,
     reader: BufReader<TcpStream>,
     head: Vec<String>,
-    first: (Frame, Vec<u8>),
+    mut first: (Frame, Vec<u8>),
+    bind: Option<&str>,
 ) {
     let net = crate::testnet::load();
+    let timeout = Duration::from_secs(5);
+    let mut bound = false;
     let up = head.iter().find_map(|h| {
         let target = net
             .as_ref()
             .and_then(|n| n.real(h.rsplit_once(':').map(|(host, _)| host).unwrap_or(h)))
             .unwrap_or_else(|| h.clone());
-        target
-            .to_socket_addrs()
-            .ok()
-            .and_then(|mut a| a.next())
-            .and_then(|a| TcpStream::connect_timeout(&a, Duration::from_secs(5)).ok())
+        let a = target.to_socket_addrs().ok().and_then(|mut a| a.next())?;
+        // To be removed when moving to protocol 1
+        // `bind` is set only for an old head (see conn_entry). A failed bound
+        // dial falls back to a plain one and keeps the node ip, so the old
+        // head refuses the agent with its own misfiled reason. An empty node
+        // ip over a plain dial would be filed by whatever source address the
+        // head sees, which can be another box or the head's own.
+        if let Some(local) = bind {
+            if let Ok(s) =
+                crate::mesh::connect_from(local, None, &a.ip().to_string(), a.port(), timeout)
+            {
+                bound = true;
+                return Some(s);
+            }
+        }
+        TcpStream::connect_timeout(&a, timeout).ok()
     });
     let Some(mut up) = up else {
         log("relay_failed", &[("head", head.join(","))]);
         return;
     };
+    // To be removed when moving to protocol 1
+    if bound {
+        if let Msg::AgentRegister { node_ip, .. } = &mut first.0.msg {
+            node_ip.clear();
+        }
+    }
     set_keepalive(&up);
     if crate::proto::write_frame(&mut up, &first.0, &first.1).is_err()
         || up.write_all(reader.buffer()).is_err()
@@ -1496,8 +1547,10 @@ fn release_all(st: &mut State, client_id: &str) {
 
 /// Whether an agent claimed an address the mesh files under another node.
 ///
-/// A node id derives from an address, so a container told to call itself by
-/// its LAN address registers a node apart from the box it runs on. Its GPUs
+/// A container's node id is built from the address it claims, and a
+/// daemon's from a MAC or its own node ip, so a container told to call
+/// itself by its LAN address registers a node apart from the box it runs
+/// on. Its GPUs
 /// sit outside every island and its ranks use whichever link that address
 /// reaches, which shows only as a slow model. The caller refuses the agent
 /// with `agent_refused` and the reason.
@@ -1560,7 +1613,12 @@ fn client_node(st: &State, peer_ip: &str) -> String {
         .values()
         .find(|a| a.node_ip == peer_ip)
         .map(|a| a.node_id.clone())
-        .unwrap_or_else(|| node_id_for(peer_ip))
+        .unwrap_or_else(|| socket_node_id(peer_ip))
+}
+
+/// The node id for a connection's source address, which is always an IP.
+fn socket_node_id(peer_ip: &str) -> String {
+    node_id_for(peer_ip).unwrap_or_else(|| peer_ip.to_string())
 }
 
 fn client_group(st: &State, client_id: &str) -> String {
@@ -2496,7 +2554,7 @@ fn fit_ordered(
             (f.len() >= need).then(|| (id, f.drain(..need).collect::<Vec<u32>>()))
         });
         let Some((agent, gpu_ids)) = found else {
-            let host = crate::state::node_ip_of(&node).unwrap_or_else(|| node.clone());
+            let host = st.node_label(&node);
             return Err(format!(
                 "the claim's node {host} has no agent of group '{group}' with {need} free GPUs"
             ));
@@ -2631,13 +2689,32 @@ fn agent_conn(
             {
                 (p.node_ip.clone(), p.node_id.clone())
             } else {
-                (peer_ip.clone(), node_id_for(&peer_ip))
+                let id = socket_node_id(&peer_ip);
+                (peer_ip.clone(), id)
             }
         } else if node_ip == st.node_ip {
             (node_ip, st.node_id.clone())
-        } else {
-            let id = node_id_for(&node_ip);
+        } else if let Some(p) = st.peers.values().find(|p| p.node_ip == node_ip) {
+            // A peer's id may come from its MAC, so its IP alone does not
+            // name it.
+            let id = p.node_id.clone();
             (node_ip, id)
+        } else {
+            match node_id_for(&node_ip) {
+                Some(id) => (node_ip, id),
+                None => {
+                    drop(st);
+                    let _ = writer.send(
+                        Msg::refused(
+                            "agent_refused",
+                            format!("agent {agent_id} claimed node ip {node_ip:?}, which is not an IP address"),
+                        ),
+                        first.0.req,
+                        &[],
+                    );
+                    return;
+                }
+            }
         }
     };
     // A container claiming an address the mesh files under another box is
@@ -3184,6 +3261,7 @@ mod tests {
                 addr_tags: Default::default(),
                 addr_ifaces: Default::default(),
                 addr_macs: Default::default(),
+                macs: Default::default(),
                 probe_pairs: Default::default(),
                 ambiguous_ports: Default::default(),
                 control_port: 6379,
@@ -3216,6 +3294,129 @@ mod tests {
         assert_eq!(view["sets"]["s"][0]["node"], st.node_id.as_str());
         let two = json!({"sets": [{"name": "s", "bundles": 2}]});
         assert!(claim(&mut st, "c3", "g", "two", &two).is_err());
+    }
+
+    /// A claim names a peer by any NIC's MAC, or by the node id built from
+    /// any of them, whichever NIC the peer's own id came from.
+    #[test]
+    fn a_claim_names_a_peer_by_any_of_its_macs() {
+        let mut st = head_and_peer();
+        st.agents.get_mut("ag-head").unwrap().group = "g".into();
+        st.peers.get_mut("nP").unwrap().macs =
+            vec!["aa:00:00:00:00:01".into(), "aa:00:00:00:00:02".into()];
+        let pinned =
+            |name: &str, key: &str| json!({"sets": [{"name": "s", "bundles": 1, key: [name]}]});
+        let by_id = crate::state::node_id_for_mac("aa:00:00:00:00:01");
+        for (i, name) in ["AA:00:00:00:00:02", by_id.as_str()]
+            .into_iter()
+            .enumerate()
+        {
+            let (_, view) =
+                claim(&mut st, "c", "g", &format!("p{i}"), &pinned(name, "nodes")).unwrap();
+            assert_eq!(view["sets"]["s"][0]["node"], "nP", "{name}");
+        }
+        let (_, view) = claim(
+            &mut st,
+            "c",
+            "g",
+            "x",
+            &pinned("aa:00:00:00:00:02", "exclude_nodes"),
+        )
+        .unwrap();
+        assert_eq!(view["sets"]["s"][0]["node"], st.node_id.as_str());
+        assert!(claim(
+            &mut st,
+            "c",
+            "g",
+            "gone",
+            &pinned("aa:00:00:00:00:09", "nodes")
+        )
+        .is_err());
+        // The head's IPv4 id answers to its explicit `:ip4` spelling too.
+        let ip4 = format!("{}:ip4", st.node_id);
+        let (_, view) = claim(&mut st, "c", "g", "y", &pinned(&ip4, "exclude_nodes")).unwrap();
+        assert_eq!(view["sets"]["s"][0]["node"], "nP");
+    }
+
+    /// What an old head receives when an agent registration claiming
+    /// 10.0.0.2 is relayed to it with `bind`.
+    fn relayed_node_ip(bind: Option<&'static str>) -> String {
+        use std::net::TcpListener;
+        let head = TcpListener::bind("127.0.0.1:0").unwrap();
+        let head_addr = head.local_addr().unwrap().to_string();
+        let inbound = TcpListener::bind("127.0.0.1:0").unwrap();
+        let agent = std::net::TcpStream::connect(inbound.local_addr().unwrap()).unwrap();
+        let (from_agent, _) = inbound.accept().unwrap();
+        let first: crate::proto::Frame = serde_json::from_value(json!({
+            "t": "agent_register", "req": 1, "proto": "0.99", "agent_id": "g@c@10.0.0.2",
+            "group": "g", "node_ip": "10.0.0.2", "container": "c", "pid": 1,
+            "machine": {"memory": 0, "cpus": 1, "gpus": []}
+        }))
+        .unwrap();
+        let shared: crate::state::SharedRef = std::sync::Arc::new(crate::state::Shared {
+            st: std::sync::Mutex::new(State::new(
+                "10.0.0.2".into(),
+                "box".into(),
+                "10.0.0.2:6379".into(),
+            )),
+            cv: std::sync::Condvar::new(),
+        });
+        std::thread::spawn(move || {
+            super::relay(
+                &shared,
+                std::io::BufReader::new(from_agent),
+                vec![head_addr],
+                (first, Vec::new()),
+                bind,
+            )
+        });
+        let (mut up, _) = head.accept().unwrap();
+        let (frame, _) = crate::proto::read_frame(&mut up).unwrap().unwrap();
+        drop(agent);
+        match frame.msg {
+            crate::proto::Msg::AgentRegister { node_ip, .. } => node_ip,
+            other => panic!("relayed {other:?}"),
+        }
+    }
+
+    /// Regression: the relay cleared the node ip before dialing, so a bound
+    /// dial that failed sent an empty node ip over a plain socket, and an old
+    /// head filed the agent by a source address that could be its own box.
+    /// The node ip is now cleared only on a bound dial.
+    #[test]
+    fn a_relay_to_an_old_head_clears_the_node_ip_only_on_a_bound_dial() {
+        assert_eq!(relayed_node_ip(Some("127.0.0.1")), "");
+        assert_eq!(relayed_node_ip(Some("10.255.255.1")), "10.0.0.2");
+        assert_eq!(relayed_node_ip(None), "10.0.0.2");
+    }
+
+    /// With no head published, an IPv4 id wins the election over a MAC id
+    /// with lower hex, in either seat.
+    #[test]
+    fn an_ip4_id_wins_the_election_over_a_mac_id() {
+        let rekey = |st: &mut State, id: &str| {
+            let mut p = st.peers.remove("nP").unwrap();
+            p.node_id = id.to_string();
+            st.peers.insert(id.to_string(), p);
+        };
+        let mut st = head_and_peer();
+        st.head_node_id.clear();
+        rekey(&mut st, &crate::state::node_id_for_mac("00:00:00:00:00:01"));
+        assert_eq!(crate::mesh::head_candidate(&st), st.node_id);
+
+        let mut st = head_and_peer();
+        st.head_node_id.clear();
+        st.node_id = crate::state::node_id_for_mac("00:00:00:00:00:01");
+        let peer = crate::state::node_id_for("255.255.255.254").unwrap();
+        rekey(&mut st, &peer);
+        assert_eq!(crate::mesh::head_candidate(&st), peer);
+
+        // A peer still on 0.27.0 wins, as it would in its own vote.
+        let mut st = head_and_peer();
+        st.head_node_id.clear();
+        let old = "6d656e7461743a31302e302e302e3200000000000000000000000000";
+        rekey(&mut st, old);
+        assert_eq!(crate::mesh::head_candidate(&st), old);
     }
 
     /// A view names every member by its hostname, the head's own box and a

@@ -144,3 +144,170 @@ fn islands_come_from_the_probes() {
     let placed: Vec<&str> = v.sets["s"].iter().map(|m| m.node.as_str()).collect();
     assert_eq!(placed, ["n2", "n3"]);
 }
+
+/// `ring_of_four` with two aliases per node, one per NIC.
+fn aliased_ring() -> Topology {
+    let mut t = ring_of_four();
+    for (id, n) in t.nodes.iter_mut() {
+        let i = &id[1..];
+        n.aliases = vec![
+            format!("aa:00:00:00:00:0{i}"),
+            format!("bb:00:00:00:00:0{i}"),
+        ];
+    }
+    t
+}
+
+fn members(t: &Topology, s: serde_json::Value) -> Vec<String> {
+    let v = solve(t, &shape(s), None).unwrap();
+    let mut m: Vec<String> = v.sets["s"].iter().map(|m| m.node.clone()).collect();
+    m.sort();
+    m
+}
+
+#[test]
+fn a_set_uses_only_its_nodes_named_by_any_alias() {
+    let t = aliased_ring();
+    let m = members(
+        &t,
+        json!({"sets": [{"name": "s", "bundles": 2,
+                         "nodes": ["AA:00:00:00:00:02", "bb:00:00:00:00:03", "n0"]}]}),
+    );
+    assert!(
+        m.iter().all(|n| ["n0", "n2", "n3"].contains(&n.as_str())),
+        "{m:?}"
+    );
+    let m = members(
+        &t,
+        json!({"sets": [{"name": "s", "bundles": 2, "nodes": ["n1", "aa:00:00:00:00:03"]}]}),
+    );
+    assert_eq!(m, ["n1", "n3"]);
+}
+
+#[test]
+fn a_set_skips_its_excluded_nodes() {
+    let t = aliased_ring();
+    let m = members(
+        &t,
+        json!({"sets": [{"name": "s", "bundles": 3,
+                         "exclude_nodes": ["bb:00:00:00:00:00"]}]}),
+    );
+    assert_eq!(m, ["n1", "n2", "n3"]);
+}
+
+#[test]
+fn a_ring_held_to_its_nodes_fails_when_they_are_not_cabled_round() {
+    let t = aliased_ring();
+    let s = shape(json!({"sets": [{"name": "s", "bundles": 3, "link": "rdma",
+                                   "layout": "ring", "nodes": ["n0", "n1", "n2"]}]}));
+    assert!(matches!(solve(&t, &s, None), Err(Error::Unsolvable(_))));
+}
+
+#[test]
+fn a_name_no_node_answers_to_or_too_few_nodes_fail() {
+    let t = aliased_ring();
+    for s in [
+        json!({"sets": [{"name": "s", "bundles": 1, "nodes": ["cc:00:00:00:00:00"]}]}),
+        json!({"sets": [{"name": "s", "bundles": 1, "exclude_nodes": ["nope"]}]}),
+        json!({"sets": [{"name": "s", "bundles": 3, "nodes": ["n0", "n1"]}]}),
+        json!({"sets": [{"name": "s", "bundles": 2, "nodes": ["n0", "n1"],
+                         "exclude_nodes": ["aa:00:00:00:00:01"]}]}),
+    ] {
+        let r = solve(&t, &shape(s.clone()), None);
+        assert!(matches!(r, Err(Error::Unsolvable(_))), "{s}: {r:?}");
+    }
+}
+
+#[test]
+fn a_name_two_nodes_answer_to_fails() {
+    let mut t = aliased_ring();
+    t.nodes
+        .get_mut("n1")
+        .unwrap()
+        .aliases
+        .push("aa:00:00:00:00:00".into());
+    let s = shape(json!({"sets": [{"name": "s", "bundles": 1, "nodes": ["aa:00:00:00:00:00"]}]}));
+    let Err(Error::Unsolvable(why)) = solve(&t, &s, None) else {
+        panic!("expected a refusal");
+    };
+    assert!(why.contains("n0") && why.contains("n1"), "{why}");
+}
+
+#[test]
+fn empty_or_malformed_node_lists_are_bad_shapes() {
+    for s in [
+        json!({"sets": [{"name": "s", "bundles": 1, "nodes": []}]}),
+        json!({"sets": [{"name": "s", "bundles": 1, "nodes": "n0"}]}),
+        json!({"sets": [{"name": "s", "bundles": 1, "exclude_nodes": [""]}]}),
+        json!({"sets": [{"name": "s", "bundles": 1, "exclude_nodes": [3]}]}),
+    ] {
+        assert!(Shape::from_json(&s).is_err(), "{s}");
+    }
+}
+
+#[test]
+fn two_sets_split_the_nodes_they_are_given() {
+    let t = aliased_ring();
+    let s = shape(json!({"sets": [
+        {"name": "a", "bundles": 2, "nodes": ["n0", "n1"]},
+        {"name": "b", "bundles": 2, "exclude_nodes": ["n0", "n1"]}]}));
+    let v = solve(&t, &s, None).unwrap();
+    let names = |set: &str| {
+        let mut m: Vec<String> = v.sets[set].iter().map(|m| m.node.clone()).collect();
+        m.sort();
+        m
+    };
+    assert_eq!(names("a"), ["n0", "n1"]);
+    assert_eq!(names("b"), ["n2", "n3"]);
+}
+
+/// Three boxes on one rdma switch. `n0` has no agent of the group, so no
+/// `free_gpus`.
+fn switch_of_three() -> Topology {
+    let mut nodes = serde_json::Map::new();
+    let mut probes = Vec::new();
+    for i in 0..3 {
+        let mut n = json!({"host": format!("box{i}"),
+                           "ports": [{"addr": format!("10.9.0.{i}"), "iface": "fab0", "tags": ["rdma"]}]});
+        if i > 0 {
+            n["free_gpus"] = json!(1);
+        }
+        nodes.insert(format!("n{i}"), n);
+        for k in 0..3 {
+            if k != i {
+                probes.push(json!({"from": format!("10.9.0.{i}"), "to": format!("10.9.0.{k}"), "rtt_ms": 1}));
+            }
+        }
+    }
+    serde_json::from_value(json!({"nodes": nodes, "probes": probes})).unwrap()
+}
+
+/// Regression: an rdma mesh walked island members and read a missing GPU
+/// count as 0, so a 0-GPU bundle landed on a node with no `free_gpus`, even
+/// one the set excluded or left out of `nodes`.
+#[test]
+fn an_rdma_mesh_skips_a_node_without_free_gpus() {
+    let t = switch_of_three();
+    for set in [
+        json!({"name": "s", "bundles": [0], "link": "rdma", "exclude_nodes": ["n0"]}),
+        json!({"name": "s", "bundles": [0, 0], "link": "rdma", "nodes": ["n1", "n2"]}),
+        json!({"name": "s", "bundles": [0, 0], "link": "rdma"}),
+        json!({"name": "s", "bundles": [0, 0], "link": "rdma", "layout": "any"}),
+    ] {
+        let v = solve(&t, &shape(json!({"sets": [set.clone()]})), None).unwrap();
+        assert!(v.sets["s"].iter().all(|m| m.node != "n0"), "{set}");
+    }
+}
+
+/// A node's exact id names that node even when another node lists the
+/// same string among its aliases, as two daemons on one box both do.
+#[test]
+fn an_exact_node_id_wins_over_another_nodes_alias() {
+    let mut t = aliased_ring();
+    t.nodes.get_mut("n1").unwrap().aliases.push("N0".into());
+    let m = members(
+        &t,
+        json!({"sets": [{"name": "s", "bundles": 1, "nodes": ["n0"]}]}),
+    );
+    assert_eq!(m, ["n0"]);
+}

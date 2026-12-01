@@ -62,10 +62,33 @@ def _claim(gpu_bundles):
         ports = os.environ.get("MENTAT_CLAIM_PORTS", "").strip()
         if ports:
             shape["sets"][0]["ports"] = ports
-    _client.get_conn().request(
-        {"t": "claim", "name": name, "shape": shape}, expect="claim_ok"
-    )
+    conn = _client.get_conn()
+    _refuse_node_lists_on_old_head((conn.hello or {}).get("head_node_id", ""), shape)
+    ok = conn.request({"t": "claim", "name": name, "shape": shape}, expect="claim_ok")[0]
+    # To be removed when moving to protocol 1
+    # The request redials on a dropped link, and the head may have moved
+    # since the hello. claim_ok names the head that solved the claim.
+    _refuse_node_lists_on_old_head(ok.get("head_node_id", ""), shape)
     return name, shape
+
+
+# To be removed when moving to protocol 1
+# A head of 0.27.0 or earlier drops `nodes` and `exclude_nodes` without a
+# word and places the set anywhere. Its node id is hex of "mentat:<ip>", so
+# it starts with the hex of "mentat:".
+_LEGACY_ID_PREFIX = "6d656e7461743a"
+
+
+def _refuse_node_lists_on_old_head(head, shape):
+    if not head.startswith(_LEGACY_ID_PREFIX):
+        return
+    for s in shape.get("sets", []):
+        for key in ("nodes", "exclude_nodes"):
+            if key in s:
+                raise _client.MentatError(
+                    f"mentat: set {s.get('name')!r} uses {key}, which the head "
+                    f"({head}) predates and would ignore. Upgrade every mentatd first"
+                )
 
 
 # Whether this process set VLLM_RAY_BUNDLE_INDICES, so a later placement

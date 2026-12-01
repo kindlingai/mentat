@@ -437,9 +437,9 @@ struct PeerIdent {
 
 /// Whether two peer entries describe one box.
 ///
-/// A node id is the hash of an address, so a box that comes back calling
-/// itself something else joins as a second peer while the first is left
-/// behind. What ties the two together is the address list, which both hold
+/// A node id is built from an address or a MAC, so a box that comes back
+/// with its node ip on another NIC, or on no NIC with a MAC, joins as a
+/// second peer while the first is left behind. What ties the two together is the address list, which both hold
 /// in full and which is the same list.
 ///
 /// Loopback is on every box, so an overlap there identifies nothing and is
@@ -482,7 +482,7 @@ fn register_peer(shared: &SharedRef, p: PeerIdent, writer: FrameWriter) -> bool 
     let dialer = |outbound: bool| if outbound { &my_id } else { &node_id };
     if let Some(old) = st.peers.get(&node_id) {
         if old.alive {
-            if dialer(outbound) >= dialer(old.outbound) {
+            if crate::state::node_id_cmp(dialer(outbound), dialer(old.outbound)).is_ge() {
                 return false;
             }
             log(
@@ -524,13 +524,14 @@ fn register_peer(shared: &SharedRef, p: PeerIdent, writer: FrameWriter) -> bool 
     // describe cabling, which a dropped control link proves nothing about,
     // and discarding them would leave placement blind until the next probe
     // round.
-    let (probe_pairs, addr_macs, last_status, was_alive) = st
+    let (probe_pairs, addr_macs, macs, last_status, was_alive) = st
         .peers
         .get(&node_id)
         .map(|p| {
             (
                 p.probe_pairs.clone(),
                 p.addr_macs.clone(),
+                p.macs.clone(),
                 p.last_status.clone(),
                 p.alive,
             )
@@ -548,6 +549,7 @@ fn register_peer(shared: &SharedRef, p: PeerIdent, writer: FrameWriter) -> bool 
             addr_ifaces,
             probe_pairs,
             addr_macs,
+            macs,
             ambiguous_ports: Default::default(),
             control_port,
             http_port,
@@ -625,6 +627,13 @@ fn peer_loop(
                         p.addr_macs = t
                             .iter()
                             .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
+                            .collect();
+                    }
+                    if let Some(m) = data["macs"].as_array() {
+                        p.macs = m
+                            .iter()
+                            .filter_map(|v| v.as_str())
+                            .map(str::to_string)
                             .collect();
                     }
                     p.last_status = data;
@@ -875,7 +884,7 @@ fn names_self(seed: &str, control_port: u16) -> bool {
 }
 
 /// The head this daemon should follow, by the rule on `elector`.
-fn head_candidate(st: &crate::state::State) -> String {
+pub(crate) fn head_candidate(st: &crate::state::State) -> String {
     let alive = |id: &str| id == st.node_id || st.peers.get(id).is_some_and(|p| p.alive);
     let mut claimed: Vec<String> = st
         .peers
@@ -888,7 +897,8 @@ fn head_candidate(st: &crate::state::State) -> String {
     if !st.head_node_id.is_empty() && alive(&st.head_node_id) {
         claimed.push(st.head_node_id.clone());
     }
-    if let Some(h) = claimed.into_iter().min() {
+    let lowest = |a: &String, b: &String| crate::state::node_id_cmp(a, b);
+    if let Some(h) = claimed.into_iter().min_by(lowest) {
         return h;
     }
     let mut ids: Vec<&str> = st
@@ -898,7 +908,10 @@ fn head_candidate(st: &crate::state::State) -> String {
         .map(|p| p.node_id.as_str())
         .collect();
     ids.push(st.node_id.as_str());
-    ids.into_iter().min().unwrap_or_default().to_string()
+    ids.into_iter()
+        .min_by(|a, b| crate::state::node_id_cmp(a, b))
+        .unwrap_or_default()
+        .to_string()
 }
 
 /// Push our snapshot to every live peer every MENTAT_PEER_STATUS_INTERVAL_MS
@@ -1300,7 +1313,7 @@ fn probe_pair(
 /// upgrade.
 ///
 /// IPv4 only, matching what announce selects.
-fn connect_from(
+pub(crate) fn connect_from(
     local: &str,
     iface: Option<&str>,
     remote: &str,

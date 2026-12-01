@@ -330,6 +330,9 @@ pub struct PeerInfo {
     pub addr_ifaces: std::collections::BTreeMap<String, String>,
     /// The MAC of each address's interface, from the peer's status pushes.
     pub addr_macs: std::collections::BTreeMap<String, String>,
+    /// Every NIC's MAC, from the peer's status pushes. A claim may name the
+    /// peer by any of them.
+    pub macs: Vec<String>,
     /// What probing this peer has found, keyed local then remote address.
     pub probe_pairs: ProbeTable,
     /// Local fabric addresses whose probes reached this peer on two or more
@@ -429,7 +432,7 @@ pub type SharedRef = Arc<Shared>;
 
 impl State {
     pub fn new(node_ip: String, hostname: String, control_addr: String) -> Self {
-        let node_id = node_id_for(&node_ip);
+        let node_id = daemon_node_id(&node_ip);
         State {
             head_node_id: String::new(),
             head_generation: 0,
@@ -545,6 +548,21 @@ impl State {
         self.event_subs.retain(|tx| tx.send(line.clone()).is_ok());
     }
 
+    /// A node's name for an operator: this box's hostname, a peer's or
+    /// agent's IP, the IP inside an IP-built id, or the id itself.
+    pub fn node_label(&self, node_id: &str) -> String {
+        if node_id == self.node_id {
+            return self.hostname.clone();
+        }
+        if let Some(p) = self.peers.get(node_id) {
+            return p.node_ip.clone();
+        }
+        if let Some(a) = self.agents.values().find(|a| a.node_id == node_id) {
+            return a.node_ip.clone();
+        }
+        node_ip_of(node_id).unwrap_or_else(|| node_id.to_string())
+    }
+
     /// GPUs of one agent not reserved by any live placement-group bundle.
     pub fn free_gpus_of(&self, agent_id: &AgentId) -> Vec<u32> {
         let Some(agent) = self.agents.get(agent_id) else {
@@ -580,33 +598,128 @@ pub fn is_loopback(ip: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// The node id for a cluster IP: hex of "mentat:<ip>", zero-padded to Ray's
-/// 56-character shape. vLLM compares these for equality and uses them as
-/// dict keys, so only the shape matters. `node_ip_of` reverses it.
-pub fn node_id_for(ip: &str) -> NodeId {
-    let mut hex = String::with_capacity(56);
-    for b in format!("mentat:{ip}").bytes() {
-        hex.push_str(&format!("{b:02x}"));
-    }
-    hex.truncate(56);
-    while hex.len() < 56 {
-        hex.push('0');
-    }
-    hex
+/// The kind of address a node id is built from. The id is
+/// `mentat:<hex>[:<suffix>]`, with the address's raw bytes in hex and the
+/// kind in the suffix: none (or `ip4`) for an IPv4 address, `ip6` and
+/// `mac`. Kinds sort in this order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum IdKind {
+    Ip4,
+    Ip6,
+    Mac,
 }
 
-/// The IP a node id was built from, or None if it was not built by
-/// node_id_for. The inverse exists because the id is the only handle some
-/// views hold, and a truncated one identifies nothing: every mentat node id
-/// starts with the hex of "mentat:".
+impl IdKind {
+    fn bytes(self) -> usize {
+        match self {
+            IdKind::Ip4 => 4,
+            IdKind::Ip6 => 16,
+            IdKind::Mac => 6,
+        }
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The node id for a cluster IP, or None for text that is not an IP
+/// address. `node_ip_of` reverses it. vLLM compares node ids for equality
+/// and uses them as dict keys, so any shape works there.
+pub fn node_id_for(ip: &str) -> Option<NodeId> {
+    Some(match ip.parse::<std::net::IpAddr>().ok()? {
+        std::net::IpAddr::V4(a) => format!("mentat:{}", hex(&a.octets())),
+        std::net::IpAddr::V6(a) => format!("mentat:{}:ip6", hex(&a.octets())),
+    })
+}
+
+/// The node id for a NIC's MAC, in any separator and case.
+pub fn node_id_for_mac(mac: &str) -> NodeId {
+    let mac: String = mac
+        .chars()
+        .filter(char::is_ascii_hexdigit)
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    format!("mentat:{mac}:mac")
+}
+
+/// A daemon's own node id. The MAC of the interface holding `ip` survives a
+/// renumbering, so claim views, rank order and the head election stay put
+/// when DHCP or an operator moves the address. An address on no local NIC
+/// (the test net's pretend ones) or a NIC without a MAC keeps the IP id.
+/// `run` refuses a node ip that is not an IP address.
+pub fn daemon_node_id(ip: &str) -> NodeId {
+    match crate::announce::mac_of(ip) {
+        Some(mac) => node_id_for_mac(&mac),
+        None => node_id_for(ip).expect("the daemon checks its node ip is an IP address"),
+    }
+}
+
+/// A node id's kind and hex, or None for a string not in the form
+/// `node_id_for` and `node_id_for_mac` write.
+pub fn parse_node_id(id: &str) -> Option<(IdKind, &str)> {
+    let rest = id.strip_prefix("mentat:")?;
+    let (hex, kind) = match rest.split_once(':') {
+        None => (rest, IdKind::Ip4),
+        Some((h, "ip4")) => (h, IdKind::Ip4),
+        Some((h, "ip6")) => (h, IdKind::Ip6),
+        Some((h, "mac")) => (h, IdKind::Mac),
+        Some(_) => return None,
+    };
+    let lower_hex = hex
+        .bytes()
+        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    (lower_hex && hex.len() == 2 * kind.bytes()).then_some((kind, hex))
+}
+
+// To be removed when moving to protocol 1
+/// Whether `id` is a node id as 0.27.0 and earlier built it: hex of the text
+/// "mentat:<ip>", zero-padded to 56 characters.
+pub fn is_legacy_id(id: &str) -> bool {
+    id.len() == 56
+        && id.starts_with("6d656e7461743a")
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// The order node ids are compared in wherever the lower one wins: the
+/// head election and the link tie-break. Every IPv4 id comes before every
+/// IPv6 id, and those before every MAC id. Within a kind the hex decides.
+/// A string in no known form comes last.
+pub fn node_id_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    let key = |id: &str| {
+        // To be removed when moving to protocol 1
+        // An old daemon compares ids as plain strings, so its ids sort below
+        // every new one and it always votes for an old id. Ranking old ids
+        // first, in plain string order, makes new daemons vote the same way.
+        if is_legacy_id(id) {
+            return (0, id.to_string());
+        }
+        match parse_node_id(id) {
+            Some((kind, hex)) => (kind as u8 + 1, hex.to_string()),
+            None => (u8::MAX, String::new()),
+        }
+    };
+    key(a).cmp(&key(b)).then_with(|| a.cmp(b))
+}
+
+/// The IP a node id was built from, or None for a MAC id or a string in no
+/// known form. Some views hold only the id, and an operator reads the
+/// address more easily.
 pub fn node_ip_of(node_id: &str) -> Option<String> {
-    let bytes: Vec<u8> = node_id
-        .as_bytes()
-        .chunks(2)
-        .map(|p| u8::from_str_radix(std::str::from_utf8(p).ok()?, 16).ok())
+    let (kind, hex) = parse_node_id(node_id)?;
+    let bytes: Vec<u8> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).ok())
         .collect::<Option<_>>()?;
-    let text = String::from_utf8(bytes.into_iter().take_while(|b| *b != 0).collect()).ok()?;
-    text.strip_prefix("mentat:").map(str::to_string)
+    match kind {
+        IdKind::Ip4 => Some(std::net::Ipv4Addr::from(<[u8; 4]>::try_from(bytes).ok()?).to_string()),
+        IdKind::Ip6 => {
+            Some(std::net::Ipv6Addr::from(<[u8; 16]>::try_from(bytes).ok()?).to_string())
+        }
+        IdKind::Mac => None,
+    }
 }
 
 /// Random 32-hex actor/pg/client ids, ray-shaped.
@@ -680,6 +793,88 @@ mod tests {
             let _ = tx.send(w.send(Msg::Ping, 0, &vec![0u8; 64 << 20]));
         });
         rx
+    }
+
+    #[test]
+    fn ids_hold_the_address_bytes_and_their_kind() {
+        assert_eq!(node_id_for("10.0.0.1").unwrap(), "mentat:0a000001");
+        assert_eq!(
+            node_id_for("fe80::1").unwrap(),
+            "mentat:fe800000000000000000000000000001:ip6"
+        );
+        assert_eq!(
+            node_id_for_mac("AA-BB-cc:dd:ee:01"),
+            "mentat:aabbccddee01:mac"
+        );
+        assert_eq!(node_id_for("box-a"), None);
+    }
+
+    #[test]
+    fn an_id_reads_back_to_its_ip_and_a_mac_id_to_none() {
+        for ip in ["10.0.0.1", "fe80::1"] {
+            assert_eq!(node_ip_of(&node_id_for(ip).unwrap()).as_deref(), Some(ip));
+        }
+        assert_eq!(
+            node_ip_of("mentat:0a000001:ip4").as_deref(),
+            Some("10.0.0.1")
+        );
+        assert_eq!(node_ip_of(&node_id_for_mac("aa:bb:cc:dd:ee:01")), None);
+        for bad in [
+            "mentat:0a0000",
+            "mentat:0A000001",
+            "mentat:0a000001:ip6",
+            "mentat:aabbccddee01:eth",
+            "nA",
+        ] {
+            assert_eq!(parse_node_id(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn ip4_ids_sort_before_ip6_before_mac_whatever_the_hex() {
+        let mut ids = vec![
+            node_id_for_mac("00:00:00:00:00:01"),
+            "nA".to_string(),
+            node_id_for("::1").unwrap(),
+            node_id_for("255.0.0.2").unwrap(),
+            node_id_for("1.0.0.1").unwrap(),
+        ];
+        ids.sort_by(|a, b| node_id_cmp(a, b));
+        assert_eq!(
+            ids,
+            [
+                "mentat:01000001",
+                "mentat:ff000002",
+                "mentat:00000000000000000000000000000001:ip6",
+                "mentat:000000000001:mac",
+                "nA",
+            ]
+        );
+    }
+
+    /// What 0.27.0 called the box at 10.0.0.9.
+    const LEGACY_ID: &str = "6d656e7461743a31302e302e302e3900000000000000000000000000";
+
+    #[test]
+    fn an_old_id_is_recognised_and_sorts_before_every_new_one() {
+        assert!(is_legacy_id(LEGACY_ID));
+        assert!(!is_legacy_id(&LEGACY_ID[..54]));
+        assert!(!is_legacy_id(&node_id_for("10.0.0.9").unwrap()));
+        let mut ids = [
+            node_id_for_mac("00:00:00:00:00:01"),
+            node_id_for("0.0.0.1").unwrap(),
+            LEGACY_ID.to_string(),
+        ];
+        ids.sort_by(|a, b| node_id_cmp(a, b));
+        assert_eq!(ids[0], LEGACY_ID);
+        assert_eq!(ids[1], "mentat:00000001");
+    }
+
+    #[test]
+    fn an_address_on_no_local_nic_keeps_the_ip_id() {
+        for ip in ["10.255.255.254", "127.0.0.1"] {
+            assert_eq!(Some(daemon_node_id(ip)), node_id_for(ip));
+        }
     }
 
     // Regression: the staleness sweeper froze the daemon, state lock held,

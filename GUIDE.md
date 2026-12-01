@@ -453,6 +453,16 @@ the constraint. It is for a cluster whose probes disagree with its cabling.
 
 ### Node identity
 
+A daemon's node id comes from the MAC of the interface that holds its
+`MENTAT_NODE_IP`, as `mentat:<mac hex>:mac`. The id then survives a change
+of address, so claim views, rank order and the head election stay the same
+after a renumbering. Only a physical NIC counts, one with a `device` link
+in `/sys/class/net`, so a bridge or a container's `eth0` does not. An
+address on no local interface, on a virtual one, or on a box off Linux
+gives an id built from the address: `mentat:<hex>` for IPv4 and
+`mentat:<hex>:ip6` for IPv6. The election prefers IPv4 ids, then IPv6, then
+MAC (PROTOCOL.md). `MENTAT_NODE_IP` must be an IP address.
+
 Islands are derived over node ids. An agent joins its node by the box it is
 on. A container that reaches its daemon over loopback, or over any address
 of the daemon's own box, uses the daemon's identity. A container that
@@ -697,7 +707,8 @@ How long a mesh peer may be silent before it is logged stale.
 How long a mesh peer may be silent before `node_leave` fires and its link
 closes. The connector keeps re-dialing it. A dead peer keeps its row in
 `/status` for `MENTAT_HISTORY_KEEP_MS`, or until the same box rejoins under
-a different node id, which happens when its identity address changes.
+a different node id, which happens when its identity address moves to
+another interface.
 
 - `MENTAT_PEER_STATUS_INTERVAL_MS` (default 2000)
 

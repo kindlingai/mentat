@@ -2,6 +2,39 @@
 
 The protocol stays at 0.99 in every release below.
 
+## Unreleased
+
+### Added
+
+- A claim set takes `nodes`, the only nodes it may use, and
+  `exclude_nodes`, nodes it never uses. A node answers to its node id, to
+  the MAC of any of its physical NICs, and to the node id built from that
+  MAC. Each daemon publishes those MACs as `macs` in its status pushes.
+  Virtual interfaces such as Docker bridges are left out. In
+  `mentat-claim`, a topology node takes `aliases` for the same matching.
+
+### Changed
+
+- Node ids are `mentat:<hex>[:<kind>]`, the raw bytes of an address and
+  its kind: none (or `ip4`), `ip6` or `mac`. The election and the link
+  tie-break prefer IPv4 ids, then IPv6, then MAC.
+- A cluster can upgrade from 0.27.0 one box at a time. Upgrade the head's
+  box last. Until then the head stays a 0.27.0 daemon: new daemons rank its
+  ids first, as old daemons do, and relay their agents so the old head
+  files them under the right box. While the head is old, the shim refuses
+  a claim with `nodes` or `exclude_nodes`, which an old head would ignore,
+  and a 0.27.0 box can be named only by its old id. A claim held on the old
+  head while one of its boxes upgrades keeps that box's old id, so release
+  it and claim again.
+- A daemon's node id comes from the MAC of the interface that holds its
+  node IP, in place of the IP itself. Claim views, rank order and the head
+  election keep the same node ids when a box's address changes. A node IP
+  on no local interface, such as the test net's, keeps the IP-based id, and
+  so does an address on a virtual interface, any box off Linux, and a
+  container on a box without a daemon.
+- `MENTAT_NODE_IP` must be an IP address. An agent that claims a node ip
+  that is not one is refused.
+
 ## 0.27.0 (2026-10-31)
 
 ### Fixed

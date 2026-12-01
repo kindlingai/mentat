@@ -17,6 +17,23 @@ use crate::state::{NodeId, State};
 /// tags and each address's interface. Probes come from self to
 /// peer and peer to peer alike, so a fabric this daemon is not on still
 /// counts.
+/// The names a claim may give a node besides its id: each NIC's MAC and
+/// the node id built from it. One of those ids is the node's own.
+fn aliases(macs: &[String]) -> Vec<String> {
+    macs.iter()
+        .flat_map(|m| [m.clone(), crate::state::node_id_for_mac(m)])
+        .collect()
+}
+
+/// An IPv4 id may also be written with its `:ip4` suffix.
+fn spelled_ip4(id: &str) -> Option<String> {
+    let bare = matches!(
+        crate::state::parse_node_id(id),
+        Some((crate::state::IdKind::Ip4, _))
+    ) && !id.ends_with(":ip4");
+    bare.then(|| format!("{id}:ip4"))
+}
+
 pub fn topology(st: &State, group: &str) -> Topology {
     let mut t = Topology {
         islands: Some(st.fabrics.islands.clone()),
@@ -26,7 +43,8 @@ pub fn topology(st: &State, group: &str) -> Topology {
                       host: &str,
                       addrs: &[String],
                       tags: &BTreeMap<String, Vec<String>>,
-                      ifaces: &BTreeMap<String, String>| {
+                      ifaces: &BTreeMap<String, String>,
+                      macs: &[String]| {
         let ports: Vec<Port> = addrs
             .iter()
             .map(|a| Port {
@@ -40,6 +58,7 @@ pub fn topology(st: &State, group: &str) -> Topology {
             n.ports = ports;
         }
         n.host = host.to_string();
+        n.aliases = aliases(macs);
     };
     record(
         &st.node_id,
@@ -47,6 +66,7 @@ pub fn topology(st: &State, group: &str) -> Topology {
         &crate::announce::local_addrs(),
         &crate::announce::local_addr_tags(),
         &crate::announce::local_addr_ifaces(),
+        &crate::announce::local_macs(),
     );
     for p in st.peers.values().filter(|p| p.alive) {
         record(
@@ -58,6 +78,7 @@ pub fn topology(st: &State, group: &str) -> Topology {
             &p.addrs,
             &p.addr_tags,
             &p.addr_ifaces,
+            &p.macs,
         );
         for (local, remotes) in &p.probe_pairs {
             for (remote, r) in remotes {
@@ -115,6 +136,9 @@ pub fn topology(st: &State, group: &str) -> Topology {
         if a.group == group {
             n.free_gpus = free.get(&a.node_id).copied();
         }
+    }
+    for (id, n) in t.nodes.iter_mut() {
+        n.aliases.extend(spelled_ip4(id));
     }
     t
 }

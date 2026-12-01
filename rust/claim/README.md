@@ -71,6 +71,9 @@ A node:
   set. Its ports and probes still count.
 - `host`: the name the view shows. The node id stands in when it is empty.
 - `vendor`: the node's GPU vendor. A set is placed on one vendor.
+- `aliases`: other names a set's `nodes` and `exclude_nodes` may give the
+  node, compared without case. mentatd lists each NIC's MAC and the node id
+  built from it.
 
 A probe goes `from` a local address `to` a remote one. `ok` defaults to
 true. `direct: false` marks a pair a third box forwards between: a mesh

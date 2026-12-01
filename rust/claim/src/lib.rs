@@ -75,7 +75,8 @@ impl std::error::Error for Error {}
 pub fn solve(topology: &Topology, shape: &Shape, driver: Option<&str>) -> Result<View, Error> {
     shape.check()?;
     let g = solve::Graph::new(topology);
-    let req = solve::Request::new(shape, driver);
+    let mut req = solve::Request::new(shape, driver);
+    req.pin(shape, &g).map_err(Error::Unsolvable)?;
     solve::solve(&g, &req)
         .map(|s| s.view(&g))
         .map_err(Error::Unsolvable)

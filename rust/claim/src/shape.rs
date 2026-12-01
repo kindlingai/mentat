@@ -170,6 +170,11 @@ pub struct Set {
     /// Pins the set to one GPU vendor. None lets the solver pick one, and it
     /// still picks only one: no collective spans vendors.
     pub vendor: Option<String>,
+    /// The only nodes the set may use. Empty allows every node. Each entry
+    /// is a node id or one of a node's `aliases`.
+    pub nodes: Vec<String>,
+    /// Nodes the set never uses, named as in `nodes`.
+    pub exclude_nodes: Vec<String>,
 }
 
 /// A requirement between two sets.
@@ -217,6 +222,9 @@ fn check_set(s: &Set) -> Result<(), String> {
             "set {name:?}: unknown layout \"hops\", expected mesh, ring, line, star or any"
         ));
     }
+    if s.nodes.iter().chain(&s.exclude_nodes).any(String::is_empty) {
+        return Err(format!("set {name:?}: a node name is empty"));
+    }
     if s.ports != Ports::Auto && s.layout == Layout::Star {
         return Err(format!(
             "set {name:?}: ports applies to a mesh, a ring, a line or any"
@@ -255,6 +263,26 @@ impl<'de> Deserialize<'de> for Shape {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Shape, D::Error> {
         let v = Value::deserialize(d)?;
         Shape::from_json(&v).map_err(serde::de::Error::custom)
+    }
+}
+
+/// A set's `nodes` or `exclude_nodes`: absent, or a non-empty array of
+/// node names. An empty `nodes` would allow nothing, so it is refused
+/// rather than read as "every node".
+fn node_names(v: &Value, set: &str, key: &str) -> Result<Vec<String>, String> {
+    let bad = || format!("set {set:?}: {key} is a non-empty array of node names");
+    match v {
+        Value::Null => Ok(Vec::new()),
+        Value::Array(a) if !a.is_empty() => a
+            .iter()
+            .map(|n| {
+                n.as_str()
+                    .filter(|n| !n.is_empty())
+                    .map(str::to_string)
+                    .ok_or_else(bad)
+            })
+            .collect(),
+        _ => Err(bad()),
     }
 }
 
@@ -309,7 +337,6 @@ fn read(shape: &Value) -> Result<Shape, String> {
                         )?),
                     };
                 let set = Set {
-                    name,
                     bundles,
                     link: Link::parse(s["link"].as_str().unwrap_or("ip"))?,
                     layout,
@@ -319,6 +346,9 @@ fn read(shape: &Value) -> Result<Shape, String> {
                         .as_str()
                         .filter(|v| !v.is_empty())
                         .map(str::to_string),
+                    nodes: node_names(&s["nodes"], &name, "nodes")?,
+                    exclude_nodes: node_names(&s["exclude_nodes"], &name, "exclude_nodes")?,
+                    name,
                 };
                 check_set(&set)?;
                 Ok(set)

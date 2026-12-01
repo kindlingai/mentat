@@ -120,6 +120,7 @@ pub fn peer_row(p: &PeerInfo) -> Value {
         "addr_tags": p.addr_tags,
         "addr_ifaces": p.addr_ifaces,
         "addr_macs": p.addr_macs,
+        "macs": p.macs,
         "probes": probe_table(p),
         "control_port": p.control_port,
         "http_port": p.http_port,
@@ -262,6 +263,7 @@ pub fn snapshot(st: &State, scope: Option<&str>) -> Value {
         "addr_tags": crate::announce::local_addr_tags(),
         "addr_ifaces": crate::announce::local_addr_ifaces(),
         "addr_macs": crate::announce::local_addr_macs(),
+        "macs": crate::announce::local_macs(),
         "hostname": st.hostname,
         // `node_ip` and `control_port`, as every peer row spells it. The
         // announcement keeps `control` as one string for spark-agent.
@@ -398,8 +400,8 @@ pub fn render(data: &Value, scoped: bool) -> String {
     }
 
     // Members by fabric address, which is what an operator compares against
-    // the cabling. Node ids are useless here: every mentat one starts with
-    // the hex of "mentat:", so a truncated id identifies nothing.
+    // the cabling. A node id names a MAC or the node ip, not the fabric
+    // address.
     for (i, isl) in data["islands"].as_array().into_iter().flatten().enumerate() {
         let members: Vec<String> = isl["nodes"]
             .as_array()

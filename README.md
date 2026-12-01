@@ -145,6 +145,14 @@ The [mentat-claim](rust/claim/) crate runs the same solver without a daemon.
 | `ports` | `auto`, `split`, `same` | `auto` | See "Ports". A star refuses it. |
 | `max_hops` | `1` | `1` | For `any` only. |
 | `vendor` | GPU vendor | first fit | Puts the set on one vendor. |
+| `nodes` | node names | every node | The only nodes the set may use. |
+| `exclude_nodes` | node names | none | Nodes the set never uses. |
+
+A node name is a node id, the MAC of any of the node's physical NICs, or
+the node id built from that MAC. A node id is `mentat:<hex>` for an IPv4
+address, `mentat:<hex>:ip6` and `mentat:<hex>:mac`. A daemon's own node id comes
+from the MAC of the NIC that holds its node IP, so it stays the same when
+the address changes.
 
 ### Shape options
 

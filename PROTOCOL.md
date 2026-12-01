@@ -156,6 +156,22 @@ Node, agent and client ids are plain strings, and so is a claim name. They
 are keys in the snapshot and fields in `hello` and `agent_register`. A
 holder never resolves one.
 
+A node id is `mentat:<hex>[:<kind>]`: the raw bytes of an address in
+lowercase hex, then its kind. No kind, or `ip4`, is an IPv4 address
+(`mentat:0a000001` for 10.0.0.1). `ip6` is an IPv6 address and `mac` a
+NIC's MAC (`mentat:aabbccddee01:mac`). Wherever the lower node id wins, as
+in the election and the link tie-break, every IPv4 id comes before every
+IPv6 id, and those before every MAC id. Within a kind the hex decides.
+
+An id from 0.27.0 or earlier is hex of the text `mentat:<ip>`, 56
+characters long. It comes before every id above, in plain string order, so
+a mixed cluster elects the same head from either side. Under such a head a
+daemon relays an agent with its own address as `node_ip` by leaving
+`node_ip` empty and dialing from that address. When it cannot dial from
+that address, it keeps `node_ip`, and the old head refuses the agent as
+misfiled. The shim also checks `head_node_id` in `claim_ok`. This rule goes
+away at protocol 1.
+
 ## Client link
 
 | Request | Fields | Response |
@@ -263,6 +279,13 @@ devices.
 | `max_hops?` | For an `any` set, 1, the default. Any other value, and the key on another layout, are refused |
 | `ports?` | `auto` (the default), `split` or `same`. A star refuses a value other than `auto`. A `split` mesh has at most 64 nodes |
 | `vendor` | Pins the set to one GPU vendor. Without it the daemon picks one |
+| `nodes?` | The only nodes the set may use, as a non-empty array of names. A name is a node id (an IPv4 one with or without `:ip4`), any physical NIC's MAC, or the node id built from that MAC, without case |
+| `exclude_nodes?` | Nodes the set never uses, named as in `nodes` |
+
+A name no node answers to, or one that two nodes answer to, refuses the
+claim with `unsolvable_claim`. So does a set whose `nodes` and
+`exclude_nodes` leave fewer nodes than it asks for. A daemon that predates
+`nodes` drops both keys and solves without them.
 
 The shape's `driver?` is `first` (the default) or `ignore`. With `first`, the
 node of the client that sent the claim steers the solve and the placement,
@@ -503,7 +526,7 @@ as protocol input:
 | Key | Read for |
 | --- | --- |
 | `head_node_id` | Election |
-| `addrs`, `addr_tags`, `addr_ifaces`, `addr_macs` | Refreshing the sending peer's own row |
+| `addrs`, `addr_tags`, `addr_ifaces`, `addr_macs`, `macs` | Refreshing the sending peer's own row |
 | `peers/<node_id>/alive`, `node_ip`, `control_port` | Dialing a peer's peers, so one seed address reaches the whole mesh |
 | `peers/<node_id>/addrs`, `addr_tags` | Island membership, which decides where an `rdma` claim fits |
 | `peers/<node_id>/probes/<local>/<remote>/ok`, `rtt_ms` | The link topology a claim is solved against, and island membership |
@@ -644,6 +667,7 @@ joins by being on the same broadcast domain.
 | `addr_tags` | Each address to its operator tags |
 | `addr_ifaces` | Each address to the interface it sits on. Addresses from `MENTAT_ANNOUNCE_ADDRS` are absent |
 | `addr_macs` | Each address in `addr_ifaces` to its interface's MAC, in lowercase. Absent where the node cannot read it. Status pushes carry it, and `peer_hello` does not |
+| `macs` | The MAC of every up physical interface (Linux only) with an IPv4 address, announced or not, sorted and in lowercase. A claim's `nodes` and `exclude_nodes` match them. Status pushes carry it |
 
 `rdma` is the one interpreted tag. It means the operator cabled this address
 into a fabric. Placement acts on it once a probe over it has succeeded. A

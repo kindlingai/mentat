@@ -38,6 +38,11 @@ pub struct Node {
     /// because a collective spans only one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vendor: Option<String>,
+    /// Other names a set's `nodes` and `exclude_nodes` may give this node,
+    /// compared without case. mentatd lists each NIC's MAC and the node id
+    /// built from it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<String>,
 }
 
 /// One address a node listens on.

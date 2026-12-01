@@ -36,6 +36,16 @@ pub struct SetReq {
     /// Pins the set to one GPU vendor. Empty lets the daemon pick one, and
     /// it still picks only one: no collective spans vendors.
     pub vendor: String,
+    /// The shape's `nodes`, resolved to node ids. None allows every node.
+    pub allow: Option<BTreeSet<NodeId>>,
+    /// The shape's `exclude_nodes`, resolved to node ids.
+    pub deny: BTreeSet<NodeId>,
+}
+
+impl SetReq {
+    fn allows(&self, n: &NodeId) -> bool {
+        self.allow.as_ref().is_none_or(|a| a.contains(n)) && !self.deny.contains(n)
+    }
 }
 
 /// A requirement between two sets.
@@ -71,6 +81,8 @@ impl Request {
                     ports: s.ports,
                     max_hops: s.max_hops.unwrap_or(1) as usize,
                     vendor: s.vendor.clone().unwrap_or_default(),
+                    allow: None,
+                    deny: BTreeSet::new(),
                 })
                 .collect(),
             between: shape
@@ -85,6 +97,22 @@ impl Request {
             driver: driver.map(str::to_string),
             driver_rule: shape.driver,
         }
+    }
+
+    /// Resolves each set's `nodes` and `exclude_nodes` to node ids. A name
+    /// no node answers to fails, since the node it meant may be away, and
+    /// so does a name two nodes answer to.
+    pub fn pin(&mut self, shape: &Shape, g: &Graph) -> Result<(), String> {
+        for (req, set) in self.sets.iter_mut().zip(&shape.sets) {
+            let resolve = |names: &[String]| -> Result<BTreeSet<NodeId>, String> {
+                names.iter().map(|n| g.node_named(&set.name, n)).collect()
+            };
+            if !set.nodes.is_empty() {
+                req.allow = Some(resolve(&set.nodes)?);
+            }
+            req.deny = resolve(&set.exclude_nodes)?;
+        }
+        Ok(())
     }
 }
 
@@ -109,9 +137,32 @@ pub struct Graph {
     /// The GPU vendor each node offers, a single vendor per node. A set is
     /// placed on a single vendor, because a collective spans only one.
     pub vendors: BTreeMap<NodeId, String>,
+    /// Each node id, lowercased, to the node.
+    pub ids: BTreeMap<String, NodeId>,
+    /// Each alias, lowercased, to the nodes that list it.
+    pub names: BTreeMap<String, BTreeSet<NodeId>>,
 }
 
 impl Graph {
+    /// The node a set's name means. A node's own id wins over another
+    /// node's alias: two daemons on one box both list every MAC of the box.
+    fn node_named(&self, set: &str, name: &str) -> Result<NodeId, String> {
+        let name_lower = name.to_lowercase();
+        if let Some(n) = self.ids.get(&name_lower) {
+            return Ok(n.clone());
+        }
+        let found = self.names.get(&name_lower);
+        match found.map(|f| f.iter().collect::<Vec<_>>()).as_deref() {
+            Some([n]) => Ok((*n).clone()),
+            Some([a, b, ..]) => Err(format!(
+                "set {set:?} names node {name:?}, which both {a} and {b} answer to"
+            )),
+            _ => Err(format!(
+                "set {set:?} names node {name:?}, which no node answers to"
+            )),
+        }
+    }
+
     pub fn new(t: &Topology) -> Graph {
         let mut g = Graph {
             islands: t
@@ -132,6 +183,13 @@ impl Graph {
             }
             if let Some(v) = &node.vendor {
                 g.vendors.insert(n.clone(), v.clone());
+            }
+            g.ids.insert(n.to_lowercase(), n.clone());
+            for name in &node.aliases {
+                g.names
+                    .entry(name.to_lowercase())
+                    .or_default()
+                    .insert(n.clone());
             }
         }
         for p in &t.probes {
@@ -637,8 +695,10 @@ fn candidates(
         return split_meshes(t, set, groups, taken);
     }
     let want = set.bundles.len();
+    // A node with no GPU count stays out of every set, even for a 0-GPU
+    // bundle. The rdma path walks island members, which include such nodes.
     let fits = |n: &NodeId, i: usize| {
-        !taken.contains(n) && t.free_gpus.get(n).copied().unwrap_or(0.0) >= set.bundles[i]
+        !taken.contains(n) && t.free_gpus.get(n).is_some_and(|f| *f >= set.bundles[i])
     };
     match set.link {
         Link::Rdma => {
@@ -1383,6 +1443,21 @@ pub fn solve(t: &Graph, req: &Request) -> Result<Solution, String> {
             }
         }
     }
+    for s in req
+        .sets
+        .iter()
+        .filter(|s| s.allow.is_some() || !s.deny.is_empty())
+    {
+        let open = t.free_gpus.keys().filter(|n| s.allows(n)).count();
+        if open < s.bundles.len() {
+            return Err(format!(
+                "set {:?} wants {} nodes, and its nodes and exclude_nodes leave {open} \
+                 with GPUs",
+                s.name,
+                s.bundles.len()
+            ));
+        }
+    }
 
     let mut order: Vec<&SetReq> = req.sets.iter().collect();
     order.sort_by_key(|s| (s.link != Link::Rdma, s.name.clone()));
@@ -1495,7 +1570,20 @@ fn search(
         .driver
         .as_ref()
         .filter(|_| req.driver_rule == Driver::First);
-    for cand in candidates(t, set, groups, taken, driver, None) {
+    // Nodes the set may not use count as taken while its candidates are
+    // listed. Every candidate search already skips taken nodes.
+    let blocked: Vec<NodeId> = t
+        .free_gpus
+        .keys()
+        .filter(|n| !set.allows(n) && !taken.contains(*n))
+        .cloned()
+        .collect();
+    taken.extend(blocked.iter().cloned());
+    let cands = candidates(t, set, groups, taken, driver, None);
+    for n in &blocked {
+        taken.remove(n);
+    }
+    for cand in cands {
         for n in &cand.nodes {
             taken.insert(n.clone());
         }
@@ -1747,6 +1835,8 @@ mod tests {
                     ports: Ports::Auto,
                     max_hops: 1,
                     vendor: String::new(),
+                    allow: None,
+                    deny: BTreeSet::new(),
                 })
                 .collect(),
             between: between
