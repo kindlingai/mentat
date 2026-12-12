@@ -1,0 +1,26 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "bootstrap-sha": "2c763010bae9a09fb129f24445018b3d8759b1a1",
+  "bump-minor-pre-major": true,
+  "include-component-in-tag": false,
+  "draft-pull-request": true,
+  "draft": true,
+  "force-tag-creation": true,
+  "packages": {
+    ".": {
+      "release-type": "simple",
+      "package-name": "mentat",
+      "extra-files": [
+        { "type": "toml", "path": "rust/Cargo.toml", "jsonpath": "$.workspace.package.version" },
+        { "type": "toml", "path": "rust/Cargo.toml", "jsonpath": "$.workspace.dependencies[?(@.path)].version" },
+        { "type": "toml", "path": "rust/Cargo.lock", "jsonpath": "$.package[?(!@.source)].version" },
+        { "type": "toml", "path": "python/pyproject.toml", "jsonpath": "$.project.version" },
+        "build.sh",
+        { "type": "generic", "path": "mentatd.yaml" },
+        { "type": "generic", "path": "mentatd-serve.yaml" },
+        "README.md",
+        "GUIDE.md"
+      ]
+    }
+  }
+}

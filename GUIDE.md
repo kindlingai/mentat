@@ -301,13 +301,17 @@ and raises on a plain function.
 
 The wheel replaces Ray. It installs as `ray` and claims the import name:
 
+<!-- x-release-please-start-version -->
+
 ```dockerfile
 COPY --from=ghcr.io/kindlingai/mentat-artifacts:0.28.0 /out/mentatd /usr/local/bin/mentatd
-COPY --from=ghcr.io/kindlingai/mentat-artifacts:0.28.0 /out/mentatd-0.28.0-py3-none-any.whl /tmp/
+COPY --from=ghcr.io/kindlingai/mentat-artifacts:0.28.0 /out/mentatd-*-py3-none-any.whl /tmp/mentat-wheel/
 RUN ln -s /usr/local/bin/mentatd /usr/local/bin/ray \
  && pip uninstall -y ray \
- && pip install --no-deps /tmp/mentatd-0.28.0-py3-none-any.whl
+ && pip install --no-deps /tmp/mentat-wheel/mentatd-*-py3-none-any.whl
 ```
+
+<!-- x-release-please-end -->
 
 `--no-deps` keeps pip from resolving Ray's dependencies. The shim has none.
 The shim reports `__version__ == "2.57.0"` because vLLM version-checks it.

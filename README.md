@@ -55,6 +55,8 @@ pip wheel --no-deps -w dist ./python
 The wheel is not on PyPI. The published artifacts image has the binaries
 and the wheel:
 
+<!-- x-release-please-start-version -->
+
 ```
 docker pull ghcr.io/kindlingai/mentat-artifacts:0.28.0
 ```
@@ -71,6 +73,8 @@ Building every image locally:
 VERSION=0.28.0 ./build.sh
 ```
 
+<!-- x-release-please-end -->
+
 This produces `mentat-artifacts:<ver>` (both binaries and the wheel, for
 `COPY --from`), `mentatd:<ver>`, `mentatd-serve:<ver>` and `mentat:<ver>`
 (both binaries in one image).
@@ -85,13 +89,17 @@ MENTAT_NODE_IP=10.0.0.1 MENTAT_PEERS=10.0.0.2:6379 mentatd daemon
 
 The model image replaces Ray with the shim:
 
+<!-- x-release-please-start-version -->
+
 ```dockerfile
 COPY --from=ghcr.io/kindlingai/mentat-artifacts:0.28.0 /out/mentatd /usr/local/bin/mentatd
-COPY --from=ghcr.io/kindlingai/mentat-artifacts:0.28.0 /out/mentatd-0.28.0-py3-none-any.whl /tmp/
+COPY --from=ghcr.io/kindlingai/mentat-artifacts:0.28.0 /out/mentatd-*-py3-none-any.whl /tmp/mentat-wheel/
 RUN ln -s /usr/local/bin/mentatd /usr/local/bin/ray \
  && pip uninstall -y ray \
- && pip install --no-deps /tmp/mentatd-0.28.0-py3-none-any.whl
+ && pip install --no-deps /tmp/mentat-wheel/mentatd-*-py3-none-any.whl
 ```
+
+<!-- x-release-please-end -->
 
 The entrypoint exports the group before `ray start`. The daemon on the box
 relays to the head, so no address is needed:
