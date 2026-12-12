@@ -2,6 +2,13 @@
 
 The protocol stays at 0.99 in every release below.
 
+## [0.29.0](https://github.com/kindlingai/mentat/compare/v0.28.0...v0.29.0) (2026-12-12)
+
+
+### Features
+
+* **windows:** release the x64 daemon and router with release-please ([996bdee](https://github.com/kindlingai/mentat/commit/996bdee66e616865a62e5a46749532bd1f4f66ef))
+
 ## 0.28.0 (2026-12-01)
 
 ### Added
