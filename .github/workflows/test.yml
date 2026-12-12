@@ -37,6 +37,31 @@ jobs:
       # The suites build these too. Building here fills the cache they restore.
       - run: cargo build -p mentatd -p mentatd-serve
 
+  # mentatd's daemon and mentatd-serve are what kindling drives on Windows.
+  # The agent and actor hosting stay Unix-only, so the Python suites below
+  # do not run here.
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable
+        with:
+          toolchain: stable
+          components: clippy
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: rust
+      - run: cargo clippy --workspace -- -D warnings
+      - run: cargo build -p mentatd -p mentatd-serve
+      - run: cargo test -p mentat-common
+
   # Each suite gets its own runner. The suites pick free ports and collide
   # when two run on one box.
   suites:
