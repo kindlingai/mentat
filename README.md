@@ -58,19 +58,19 @@ and the wheel:
 <!-- x-release-please-start-version -->
 
 ```
-docker pull ghcr.io/kindlingai/mentat-artifacts:0.28.0
+docker pull ghcr.io/kindlingai/mentat-artifacts:0.29.0
 ```
 
 Each published image covers linux/amd64 and linux/arm64. Docker Hub has
 the same images as `mmastrac/<image>`, such as
-`mmastrac/mentat-artifacts:0.28.0`. Each
+`mmastrac/mentat-artifacts:0.29.0`. Each
 [GitHub release](https://github.com/kindlingai/mentat/releases) also carries
 the static binaries, the wheel and their SHA256SUMS.
 
 Building every image locally:
 
 ```
-VERSION=0.28.0 ./build.sh
+VERSION=0.29.0 ./build.sh
 ```
 
 <!-- x-release-please-end -->
@@ -92,8 +92,8 @@ The model image replaces Ray with the shim:
 <!-- x-release-please-start-version -->
 
 ```dockerfile
-COPY --from=ghcr.io/kindlingai/mentat-artifacts:0.28.0 /out/mentatd /usr/local/bin/mentatd
-COPY --from=ghcr.io/kindlingai/mentat-artifacts:0.28.0 /out/mentatd-*-py3-none-any.whl /tmp/mentat-wheel/
+COPY --from=ghcr.io/kindlingai/mentat-artifacts:0.29.0 /out/mentatd /usr/local/bin/mentatd
+COPY --from=ghcr.io/kindlingai/mentat-artifacts:0.29.0 /out/mentatd-*-py3-none-any.whl /tmp/mentat-wheel/
 RUN ln -s /usr/local/bin/mentatd /usr/local/bin/ray \
  && pip uninstall -y ray \
  && pip install --no-deps /tmp/mentat-wheel/mentatd-*-py3-none-any.whl
