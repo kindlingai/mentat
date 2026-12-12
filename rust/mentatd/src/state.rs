@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 use std::io::Write;
 use std::net::TcpStream;
+#[cfg(unix)]
 use std::os::fd::{AsRawFd, RawFd};
 use std::sync::{Arc, Condvar, Mutex};
 
@@ -25,13 +26,21 @@ pub type NodeId = String;
 pub struct FrameWriter {
     inner: Arc<Mutex<TcpStream>>,
     /// The socket in `inner`, which lives as long as any clone of this.
+    #[cfg(unix)]
     fd: RawFd,
+    /// Windows has no fd to shut down by number. A second handle to the same
+    /// socket stands in for it. None when the duplicate failed.
+    #[cfg(windows)]
+    dup: Option<Arc<TcpStream>>,
 }
 
 impl FrameWriter {
     pub fn new(stream: TcpStream) -> Self {
         FrameWriter {
+            #[cfg(unix)]
             fd: stream.as_raw_fd(),
+            #[cfg(windows)]
+            dup: stream.try_clone().ok().map(Arc::new),
             inner: Arc::new(Mutex::new(stream)),
         }
     }
@@ -56,8 +65,13 @@ impl FrameWriter {
     /// send to a peer whose kernel advertises a zero window holds forever,
     /// and shutting the socket ends that send.
     pub fn shutdown(&self) {
+        #[cfg(unix)]
         unsafe {
             libc::shutdown(self.fd, libc::SHUT_RDWR);
+        }
+        #[cfg(windows)]
+        if let Some(dup) = &self.dup {
+            let _ = dup.shutdown(std::net::Shutdown::Both);
         }
     }
 
@@ -736,12 +750,20 @@ pub fn new_pg_id() -> String {
     format!("p:{}", random_hex_id())
 }
 
+#[cfg(unix)]
 pub fn random_hex_id() -> String {
     let mut buf = [0u8; 16];
     // /dev/urandom exists on both macOS and Linux. A failure here means the
     // OS is broken enough that aborting is correct.
     let mut f = std::fs::File::open("/dev/urandom").expect("open /dev/urandom");
     std::io::Read::read_exact(&mut f, &mut buf).expect("read /dev/urandom");
+    buf.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[cfg(windows)]
+pub fn random_hex_id() -> String {
+    let mut buf = [0u8; 16];
+    getrandom::getrandom(&mut buf).expect("os rng");
     buf.iter().map(|b| format!("{b:02x}")).collect()
 }
 

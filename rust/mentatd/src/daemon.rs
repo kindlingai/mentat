@@ -492,6 +492,7 @@ pub fn hostname() -> String {
         .unwrap_or_else(|| "unknown".to_string())
 }
 
+#[cfg(unix)]
 pub fn set_keepalive(stream: &TcpStream) {
     use std::os::fd::AsRawFd;
     let fd = stream.as_raw_fd();
@@ -537,6 +538,20 @@ pub fn set_keepalive(stream: &TcpStream) {
             );
         }
     }
+}
+
+/// Windows: the same dead-peer target as Linux, through socket2. Errors are
+/// ignored, as on Unix. Windows always sends 10 probes and socket2 cannot
+/// change that, so the target splits as idle 2/5 plus 10 probes sharing 3/5.
+#[cfg(windows)]
+pub fn set_keepalive(stream: &TcpStream) {
+    let total = Duration::from_millis(cfg().tcp_dead_after_ms.max(5000));
+    let idle = total * 2 / 5;
+    let intvl = ((total - idle) / 10).max(Duration::from_secs(1));
+    let ka = socket2::TcpKeepalive::new()
+        .with_time(idle)
+        .with_interval(intvl);
+    let _ = socket2::SockRef::from(stream).set_tcp_keepalive(&ka);
 }
 
 fn conn_entry(shared: SharedRef, stream: TcpStream) {
