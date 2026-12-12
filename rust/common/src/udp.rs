@@ -7,6 +7,7 @@
 
 use std::io;
 use std::net::UdpSocket;
+#[cfg(unix)]
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 
 /// A UDP socket on `0.0.0.0:port` that other programs may also bind.
@@ -14,6 +15,7 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 /// Every listener gets a copy of a broadcast datagram, which is how
 /// announcements arrive in a deployment. A unicast datagram reaches one of
 /// them, so `MENTAT_ANNOUNCE_ADDR` targets a port with one listener on it.
+#[cfg(unix)]
 pub fn bind_shared(port: u16) -> io::Result<UdpSocket> {
     // SAFETY: the fd is owned from creation and closed by OwnedFd on any
     // early return, so nothing else can observe it half-configured.
@@ -58,6 +60,17 @@ pub fn bind_shared(port: u16) -> io::Result<UdpSocket> {
         }
         Ok(UdpSocket::from(owned))
     }
+}
+
+/// Windows: `SO_REUSEADDR` is the multi-bind option (there is no `SO_REUSEPORT`).
+#[cfg(windows)]
+pub fn bind_shared(port: u16) -> io::Result<UdpSocket> {
+    use socket2::{Domain, Socket, Type};
+    use std::net::{Ipv4Addr, SocketAddrV4};
+    let sock = Socket::new(Domain::IPV4, Type::DGRAM, None)?;
+    sock.set_reuse_address(true)?;
+    sock.bind(&SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, port).into())?;
+    Ok(sock.into())
 }
 
 #[cfg(test)]

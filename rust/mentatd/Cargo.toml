@@ -19,3 +19,7 @@ sha2.workspace = true
 getifaddrs.workspace = true
 clap = { version = "4", features = ["derive"] }
 libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+socket2 = "0.5"
+getrandom = "0.2"
