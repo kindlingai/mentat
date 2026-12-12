@@ -1313,6 +1313,7 @@ fn probe_pair(
 /// upgrade.
 ///
 /// IPv4 only, matching what announce selects.
+#[cfg(unix)]
 pub(crate) fn connect_from(
     local: &str,
     iface: Option<&str>,
@@ -1406,6 +1407,33 @@ pub(crate) fn connect_from(
     }
 }
 
+/// Windows: bind the source address, then `connect_timeout`. The egress
+/// interface is not pinned, so the address bind alone applies.
+#[cfg(windows)]
+pub(crate) fn connect_from(
+    local: &str,
+    _iface: Option<&str>,
+    remote: &str,
+    port: u16,
+    timeout: Duration,
+) -> std::io::Result<TcpStream> {
+    use socket2::{Domain, Socket, Type};
+    use std::net::{Ipv4Addr, SocketAddrV4};
+
+    let bad = |what: &str| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("{what} is not an IPv4 address"),
+        )
+    };
+    let local: Ipv4Addr = local.parse().map_err(|_| bad(local))?;
+    let remote: Ipv4Addr = remote.parse().map_err(|_| bad(remote))?;
+    let sock = Socket::new(Domain::IPV4, Type::STREAM, None)?;
+    sock.bind(&SocketAddrV4::new(local, 0).into())?;
+    sock.connect_timeout(&SocketAddrV4::new(remote, port).into(), timeout)?;
+    Ok(sock.into())
+}
+
 /// The MAC `/proc/net/arp` holds for `ip` on `dev`, or None without a
 /// complete entry.
 fn neighbour_mac(ip: &str, dev: &str) -> Option<String> {
@@ -1450,7 +1478,7 @@ fn bind_iface(fd: std::os::fd::RawFd, name: &str) {
 }
 
 /// Other systems probe with the address bind alone.
-#[cfg(not(target_os = "linux"))]
+#[cfg(all(unix, not(target_os = "linux")))]
 fn bind_iface(_fd: std::os::fd::RawFd, _name: &str) {}
 
 #[cfg(test)]
