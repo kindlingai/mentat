@@ -5,9 +5,12 @@
 //! `MENTAT_META_<NAME>` variables. A later source overrides an earlier one.
 
 use std::collections::BTreeMap;
+#[cfg(unix)]
 use std::path::Path;
 
+#[cfg(unix)]
 use mentat_common::logfmt::log;
+#[cfg(unix)]
 use serde_json::Value;
 
 pub type Meta = BTreeMap<String, String>;
@@ -17,9 +20,11 @@ const MAX_KEY_LEN: usize = 64;
 const MAX_VALUE_LEN: usize = 1024;
 
 /// Kernel modules whose version is recorded as `driver.<module>`.
+#[cfg(unix)]
 const DRIVER_MODULES: [&str; 3] = ["nvidia", "amdgpu", "mlx5_core"];
 
 /// Reads every source and applies `bounded`.
+#[cfg(unix)]
 pub fn collect() -> Meta {
     let mut meta = probed(Path::new("/"));
     if let Ok(path) = std::env::var("MENTAT_META_FILE") {
@@ -66,6 +71,7 @@ pub fn bounded(meta: Meta) -> (Meta, Vec<String>) {
 }
 
 /// `MENTAT_META_<NAME>=value` gives the key `<name>` in lowercase.
+#[cfg(unix)]
 fn from_env(vars: impl Iterator<Item = (String, String)>) -> Meta {
     vars.filter_map(|(k, v)| {
         let name = k.strip_prefix("MENTAT_META_")?;
@@ -76,6 +82,7 @@ fn from_env(vars: impl Iterator<Item = (String, String)>) -> Meta {
 
 /// A JSON object. A string value is used as it is. Any other value is used
 /// as its JSON text.
+#[cfg(unix)]
 fn from_file(path: &Path) -> Result<Meta, String> {
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     let v: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
@@ -94,6 +101,7 @@ fn from_file(path: &Path) -> Result<Meta, String> {
 
 /// Reads the kernel release, the version of each loaded driver module, and
 /// each RDMA port's state and RoCE v2 GIDs from the filesystem at `root`.
+#[cfg(unix)]
 fn probed(root: &Path) -> Meta {
     let mut out = Meta::new();
     if let Some(v) = read_trim(&root.join("proc/sys/kernel/osrelease")) {
@@ -112,6 +120,7 @@ fn probed(root: &Path) -> Meta {
 /// `rdma.<dev>.<port>.gid` listing each RoCE v2 GID that maps an IPv4
 /// address as `<index> <address> <netdev>`. `NCCL_IB_GID_INDEX` takes that
 /// index.
+#[cfg(unix)]
 fn rdma_ports(class: &Path) -> Meta {
     let mut out = Meta::new();
     for dev in sorted_names(class) {
@@ -153,6 +162,7 @@ fn rdma_ports(class: &Path) -> Meta {
 
 /// The IPv4 address in an IPv4-mapped GID, `::ffff:a.b.c.d`, written as
 /// sysfs does: eight groups of four hex digits.
+#[cfg(unix)]
 fn ipv4_of_gid(gid: &str) -> Option<String> {
     let groups: Vec<&str> = gid.split(':').collect();
     if groups.len() != 8 || groups[..5].iter().any(|g| *g != "0000") || groups[5] != "ffff" {
@@ -169,12 +179,14 @@ fn ipv4_of_gid(gid: &str) -> Option<String> {
     ))
 }
 
+#[cfg(unix)]
 fn read_trim(p: &Path) -> Option<String> {
     let s = std::fs::read_to_string(p).ok()?;
     let s = s.trim();
     (!s.is_empty()).then(|| s.to_string())
 }
 
+#[cfg(unix)]
 fn sorted_names(dir: &Path) -> Vec<String> {
     let mut v: Vec<String> = std::fs::read_dir(dir)
         .into_iter()
@@ -186,7 +198,7 @@ fn sorted_names(dir: &Path) -> Vec<String> {
     v
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

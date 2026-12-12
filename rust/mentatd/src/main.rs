@@ -7,6 +7,7 @@
 //! A `ray` symlink keeps the serving entrypoints' `ray start` / `ray status`
 //! invocations working unchanged.
 
+#[cfg(unix)]
 mod agent;
 mod announce;
 mod claim;
@@ -14,6 +15,7 @@ mod config;
 mod daemon;
 mod http;
 mod island;
+#[cfg(unix)]
 mod machine;
 mod mesh;
 mod meta;
@@ -52,7 +54,7 @@ enum Cmd {
         http_port: u16,
         #[arg(long)]
         node_ip: Option<String>,
-        #[arg(long, default_value = "/tmp/mentat/head.json")]
+        #[arg(long, default_value_t = default_head_json())]
         head_json: String,
         /// Comma-separated control addresses of the other mentatd instances
         /// (also MENTAT_PEERS). Entries that are this daemon are skipped.
@@ -60,6 +62,7 @@ enum Cmd {
         peers: Vec<String>,
     },
     /// ray-compatible: register this container's GPUs with the local daemon.
+    #[cfg(unix)]
     Start {
         /// Accepted for ray CLI compatibility. mentat does not distinguish
         /// a head from a worker.
@@ -102,6 +105,7 @@ enum Cmd {
         all: bool,
     },
     /// Internal: the detached agent process spawned by `start`.
+    #[cfg(unix)]
     #[command(hide = true)]
     InternalAgent {
         #[arg(long)]
@@ -112,6 +116,7 @@ enum Cmd {
 }
 
 /// Subcommands clap owns. Anything else is looked up as an external binary.
+#[cfg(unix)]
 const BUILTIN: &[&str] = &[
     "daemon",
     "start",
@@ -122,6 +127,7 @@ const BUILTIN: &[&str] = &[
 ];
 
 /// `mentatd-<name>` beside this binary, else the first one on PATH.
+#[cfg(unix)]
 fn find_subcommand(name: &str) -> Option<std::path::PathBuf> {
     find_sibling(&format!("mentatd-{name}"))
 }
@@ -131,6 +137,7 @@ fn find_subcommand(name: &str) -> Option<std::path::PathBuf> {
 /// An install puts every mentat program in one directory, so a sibling is
 /// the one that matches this build. PATH is the fallback for a dev tree,
 /// where the binary sits under `target/`.
+#[cfg(unix)]
 pub fn find_sibling(file: &str) -> Option<std::path::PathBuf> {
     let sibling = std::env::current_exe()
         .ok()
@@ -146,6 +153,7 @@ pub fn find_sibling(file: &str) -> Option<std::path::PathBuf> {
 /// --port 6381`. Runs before clap so a subcommand can ship as its own crate
 /// without this binary declaring it. Returns if there is nothing to exec,
 /// leaving clap to report an unknown subcommand.
+#[cfg(unix)]
 fn exec_external_subcommand() {
     use std::os::unix::process::CommandExt;
 
@@ -165,6 +173,7 @@ fn exec_external_subcommand() {
 }
 
 fn main() {
+    #[cfg(unix)]
     exec_external_subcommand();
 
     let invoked_as_ray = std::env::args()
@@ -229,6 +238,7 @@ fn main() {
                 std::process::exit(1);
             }
         }
+        #[cfg(unix)]
         Some(Cmd::Start {
             head,
             block,
@@ -310,6 +320,7 @@ fn main() {
                 }
             }
         }
+        #[cfg(unix)]
         Some(Cmd::InternalAgent { group, daemon }) => {
             agent::run(agent::AgentOpts {
                 daemon_addr: daemon,
@@ -369,6 +380,18 @@ fn main() {
     }
 }
 
+/// Where `daemon` writes its address and the CLI looks for it.
+fn default_head_json() -> String {
+    #[cfg(unix)]
+    return "/tmp/mentat/head.json".to_string();
+    #[cfg(windows)]
+    return std::env::temp_dir()
+        .join("mentat")
+        .join("head.json")
+        .to_string_lossy()
+        .into_owned();
+}
+
 fn group_env() -> Option<String> {
     std::env::var("MENTAT_GROUP")
         .ok()
@@ -390,7 +413,7 @@ fn resolve_address(flag: Option<String>) -> String {
             return a;
         }
     }
-    if let Ok(text) = std::fs::read_to_string("/tmp/mentat/head.json") {
+    if let Ok(text) = std::fs::read_to_string(default_head_json()) {
         if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
             if let Some(a) = v["address"].as_str() {
                 return a.to_string();
