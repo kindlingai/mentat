@@ -81,6 +81,7 @@ pub struct Cfg {
     /// waits for a freshly spawned actor host to connect to its unix socket.
     /// The host connects before importing anything heavy, so this covers
     /// process start alone. vLLM import falls outside it.
+    #[cfg(unix)]
     pub host_connect_timeout_ms: u64,
     /// MENTAT_SLOW_CALL_WARN_MS, default 15_000. A non-run() call pending
     /// longer than this gets one call_pending_long warning (queued behind a
@@ -88,6 +89,7 @@ pub struct Cfg {
     pub slow_call_warn_ms: u64,
     /// MENTAT_AGENT_PING_INTERVAL_MS, default 2_000. How often the agent
     /// pings the daemon so a dead daemon is noticed within seconds.
+    #[cfg(unix)]
     pub agent_ping_interval_ms: u64,
     /// MENTAT_PEER_STATUS_INTERVAL_MS, default 2_000. How often each daemon
     /// pushes its snapshot to mesh peers. It doubles as the peer heartbeat
@@ -170,8 +172,10 @@ pub fn cfg() -> &'static Cfg {
         probe_timeout_ms: env_ms("MENTAT_PROBE_TIMEOUT_MS", 2_000),
         island_placement: env_on("MENTAT_ISLAND_PLACEMENT", true),
         island_hold_down_ms: env_ms("MENTAT_ISLAND_HOLD_DOWN_MS", 5_000),
+        #[cfg(unix)]
         host_connect_timeout_ms: env_ms("MENTAT_HOST_CONNECT_TIMEOUT_MS", 60_000),
         slow_call_warn_ms: env_ms("MENTAT_SLOW_CALL_WARN_MS", 15_000),
+        #[cfg(unix)]
         agent_ping_interval_ms: env_ms("MENTAT_AGENT_PING_INTERVAL_MS", 2_000),
         peer_status_interval_ms: env_ms("MENTAT_PEER_STATUS_INTERVAL_MS", 2_000),
         tcp_dead_after_ms: env_ms("MENTAT_TCP_DEAD_AFTER_MS", 75_000),

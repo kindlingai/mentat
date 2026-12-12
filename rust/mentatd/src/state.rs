@@ -68,11 +68,13 @@ impl FrameWriter {
 }
 
 /// Same idea for unix sockets (agent -> actor host).
+#[cfg(unix)]
 #[derive(Clone)]
 pub struct UnixFrameWriter {
     inner: Arc<Mutex<std::os::unix::net::UnixStream>>,
 }
 
+#[cfg(unix)]
 impl UnixFrameWriter {
     pub fn new(stream: std::os::unix::net::UnixStream) -> Self {
         UnixFrameWriter {
