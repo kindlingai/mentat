@@ -1,6 +1,6 @@
 name: release
 
-# Pushing a v* tag (v0.20.0) runs the tests, then publishes:
+# A v* tag from release-please or a manual push runs the tests, then publishes:
 #   - ghcr.io/kindlingai/{mentat-artifacts,mentatd,mentatd-serve,mentat}:<version>
 #     for linux/amd64 and linux/arm64, and the same images on Docker Hub
 #     under mmastrac/
@@ -221,9 +221,15 @@ jobs:
             echo "The same images are on Docker Hub as \`$HUB/<image>:$v\`."
           } > notes.md
           cat notes.md
-          # A rerun replaces the assets of the release it made the first time.
-          if gh release view "$TAG" > /dev/null 2>&1; then
+          # Publish the bot's draft only after all assets are attached. Reruns
+          # replace assets without appending the image digests a second time.
+          if gh release view "$TAG" --json isDraft,author,body > release.json; then
             gh release upload "$TAG" dist/* --clobber
+            if jq -e '.isDraft and .author.login == "kindling-release-bot[bot]"' release.json; then
+              echo >> notes.md
+              jq -r .body release.json >> notes.md
+              gh release edit "$TAG" --notes-file notes.md --draft=false
+            fi
           else
             pre=false
             case "$v" in *-*) pre=true ;; esac
