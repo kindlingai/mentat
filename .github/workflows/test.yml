@@ -46,6 +46,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref }}
+      - name: Require a merged model-loader revision for release and promotion
+        shell: bash
+        run: |
+          pin=$(grep -hoE 'kindlingai/model-loader/[^ ]+' .github/workflows/{release,promote}.yml | cut -d@ -f2 | sort -u)
+          [[ $pin =~ ^[0-9a-f]{40}$ ]] || { echo 'Use one full model-loader commit SHA'; exit 1; }
+          git clone -q --bare --single-branch --branch main --no-tags https://github.com/kindlingai/model-loader.git "$RUNNER_TEMP/loader.git"
+          git -C "$RUNNER_TEMP/loader.git" merge-base --is-ancestor "$pin" HEAD || { echo "$pin is not on model-loader main"; exit 1; }
       - run: shellcheck scripts/release/*.sh
       - run: python3 tests/test_release.py
 
