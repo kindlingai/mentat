@@ -16,6 +16,7 @@ python3 tests/test_autoconfig.py  # assembly with no address anywhere in the con
 python3 tests/test_serve.py       # routing, gating, MCP merge, streaming pass-through
 python3 tests/test_topology.py    # two cabled pairs plus a LAN-only box over MENTAT_TEST_NET:
                                   # discovery, cut and repaired cables, renumbering, aging, the router
+python3 tests/test_release.py     # release scripts: archive layout, checksums, no-overwrite images and assets
 cargo test --workspace            # from rust/: framing, WS handshake, status-line grep contract
 ```
 

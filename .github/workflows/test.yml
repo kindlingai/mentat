@@ -37,6 +37,18 @@ jobs:
       # The suites build these too. Building here fills the cache they restore.
       - run: cargo build -p mentatd -p mentatd-serve
 
+  # The release scripts run against fake docker and gh programs.
+  release-scripts:
+    name: Release scripts
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+      - run: shellcheck scripts/release/*.sh
+      - run: python3 tests/test_release.py
+
   # mentatd's daemon and mentatd-serve are what kindling drives on Windows.
   # The agent and actor hosting stay Unix-only, so the Python suites below
   # do not run here.
