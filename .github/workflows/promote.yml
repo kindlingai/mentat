@@ -66,7 +66,7 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
       - name: Prepare
-        uses: kindlingai/model-loader/.github/actions/component@486c68a05fb86aea89f58615f30ec5b2c273b147
+        uses: kindlingai/model-loader/.github/actions/component@5829b56de73c528dfcfc71f719dd39276eaef07c
         with:
           phase: prepare
           tag: ${{ steps.v.outputs.tag }}
@@ -99,7 +99,7 @@ jobs:
           curl --retry 5 --retry-all-errors -fsS -A "mentat promote (github.com/$GITHUB_REPOSITORY)" \
             "https://crates.io/api/v1/crates/mentat-claim/$VERSION" | jq -e --arg v "$VERSION" '.version.num == $v and .version.yanked == false'
       - name: Stable
-        uses: kindlingai/model-loader/.github/actions/component@486c68a05fb86aea89f58615f30ec5b2c273b147
+        uses: kindlingai/model-loader/.github/actions/component@5829b56de73c528dfcfc71f719dd39276eaef07c
         with:
           phase: stable
           tag: ${{ steps.v.outputs.tag }}
