@@ -449,7 +449,7 @@ jobs:
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-      - uses: kindlingai/model-loader/.github/actions/component@5829b56de73c528dfcfc71f719dd39276eaef07c
+      - uses: kindlingai/model-loader/.github/actions/component@b6b4be02eec5e3f6a4dc786a38e5396109947644
         with:
           phase: canary
           tag: ${{ needs.tag.outputs.tag }}
@@ -471,7 +471,7 @@ jobs:
     needs: [tag, canary]
     permissions:
       contents: read
-    uses: kindlingai/model-loader/.github/workflows/component-smoke.yml@5829b56de73c528dfcfc71f719dd39276eaef07c
+    uses: kindlingai/model-loader/.github/workflows/component-smoke.yml@b6b4be02eec5e3f6a4dc786a38e5396109947644
     with:
       version: ${{ needs.tag.outputs.version }}
 
