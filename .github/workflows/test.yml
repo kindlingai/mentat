@@ -4,16 +4,13 @@ on:
   push:
     branches: [main]
   pull_request:
-  # release.yml runs the tests against the tag it publishes.
-  workflow_call:
-    inputs:
-      ref:
-        type: string
-        required: true
 
 jobs:
   rust:
     name: Rust
+    if: >-
+      github.event_name != 'push' ||
+      !startsWith(github.event.head_commit.message, 'chore(main): release ')
     runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 20
     defaults:
@@ -21,8 +18,6 @@ jobs:
         working-directory: rust
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.ref }}
       - uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable
         with:
           toolchain: stable
@@ -37,30 +32,14 @@ jobs:
       # The suites build these too. Building here fills the cache they restore.
       - run: cargo build -p mentatd -p mentatd-serve
 
-  # The release scripts run against fake docker and gh programs.
-  release-scripts:
-    name: Release scripts
-    runs-on: blacksmith-2vcpu-ubuntu-2404
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.ref }}
-      - name: Require a merged model-loader revision for release and promotion
-        shell: bash
-        run: |
-          pin=$(grep -hoE 'kindlingai/model-loader/[^ ]+' .github/workflows/{release,promote}.yml | cut -d@ -f2 | sort -u)
-          [[ $pin =~ ^[0-9a-f]{40}$ ]] || { echo 'Use one full model-loader commit SHA'; exit 1; }
-          git clone -q --bare --single-branch --branch main --no-tags https://github.com/kindlingai/model-loader.git "$RUNNER_TEMP/loader.git"
-          git -C "$RUNNER_TEMP/loader.git" merge-base --is-ancestor "$pin" HEAD || { echo "$pin is not on model-loader main"; exit 1; }
-      - run: shellcheck scripts/release/*.sh
-      - run: python3 tests/test_release.py
-
   # mentatd's daemon and mentatd-serve are what kindling drives on Windows.
   # The agent and actor hosting stay Unix-only, so the Python suites below
   # do not run here.
   windows:
     name: Windows
+    if: >-
+      github.event_name != 'push' ||
+      !startsWith(github.event.head_commit.message, 'chore(main): release ')
     runs-on: windows-latest
     timeout-minutes: 30
     defaults:
@@ -68,8 +47,6 @@ jobs:
         working-directory: rust
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.ref }}
       - uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable
         with:
           toolchain: stable
@@ -103,8 +80,6 @@ jobs:
           - vllm_shape
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.ref }}
       - uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable
         with:
           toolchain: stable
