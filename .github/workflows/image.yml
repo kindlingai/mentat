@@ -27,6 +27,9 @@ jobs:
   # architecture builds on a runner of that architecture.
   build:
     name: ${{ matrix.arch }}
+    if: >-
+      github.event_name != 'push' ||
+      !startsWith(github.event.head_commit.message, 'chore(main): release ')
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
@@ -113,6 +116,9 @@ jobs:
   # system libraries, which every Mac has.
   mac:
     name: darwin-arm64
+    if: >-
+      github.event_name != 'push' ||
+      !startsWith(github.event.head_commit.message, 'chore(main): release ')
     runs-on: macos-15
     timeout-minutes: 30
     steps:
