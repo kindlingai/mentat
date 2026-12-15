@@ -165,7 +165,7 @@ jobs:
             sleep 5
           done
           if [ -z "$release" ]; then
-            gh release create "$TAG" --verify-tag --draft --prerelease --latest=false --title "$TAG" --generate-notes
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease --latest=false --title "$TAG" --generate-notes
             release=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
               | jq -c --arg t "$TAG" '[.[][] | select(.tag_name == $t)][0]')
           fi
@@ -174,7 +174,7 @@ jobs:
             exit 1
           fi
           id=$(jq -r .id <<< "$release")
-          gh release upload "$TAG" dist/* --clobber
+          gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
           gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$id" \
             -f tag_name="$TAG" -F draft=false -F prerelease=true -f make_latest=false >/dev/null
       - id: app-token
