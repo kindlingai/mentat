@@ -2,6 +2,13 @@
 
 The protocol stays at 0.99 in every release below.
 
+## [0.29.1](https://github.com/kindlingai/mentat/compare/v0.29.0...v0.29.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* **ci:** simplify mentat canary release and promote workflows ([#18](https://github.com/kindlingai/mentat/issues/18)) ([062ad42](https://github.com/kindlingai/mentat/commit/062ad4239d79ec470261e60fc5940c6e4b964cf1))
+
 ## [0.29.0](https://github.com/kindlingai/mentat/compare/v0.28.0...v0.29.0) (2026-12-12)
 
 
